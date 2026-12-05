@@ -186,7 +186,7 @@ code{overflow-wrap:anywhere}
 .seg{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:14px}.seg label{cursor:pointer}.seg input{position:absolute;opacity:0;pointer-events:none}.seg span{display:flex;flex-direction:column;align-items:center;padding:12px;border:2px solid var(--line);border-radius:14px;font-weight:800;font-size:16px;transition:all .2s}.seg small{font-weight:500;color:var(--mute);font-size:12.5px}.seg input:checked+span{border-color:var(--turq);background:color-mix(in srgb,var(--turq) 12%,var(--card));color:light-dark(var(--navy),#fff)}.seg input:focus-visible+span{outline:3px solid color-mix(in srgb,var(--turq) 55%,transparent)}
 .tbl td.low{color:var(--red);font-weight:700}
 .newcli{padding:4px 14px 8px;border:2px dashed var(--turq);border-radius:14px;margin-bottom:14px;background:color-mix(in srgb,var(--turq) 5%,var(--card))}.newcli h4{margin:10px 0}
-.nw{white-space:nowrap}.tbl input.pu{width:100px}.tbl input.pu.mod{border-color:var(--sand);background:color-mix(in srgb,var(--sand) 10%,var(--card))}
+.nw{white-space:nowrap}.navb{margin-left:auto;background:var(--red);color:#fff;border-radius:999px;font-size:11.5px;padding:1px 8px;animation:pop .4s}.vlist{display:grid;gap:10px;margin-bottom:12px}.vcard{margin:0;border-left:4px solid var(--amber)}.vcard p{margin:6px 0}.vcard .big{font-size:18px;font-weight:800;color:light-dark(var(--navy),#fff)}.vcard .sp{flex:1}.warnline{color:var(--amber);font-size:13.5px;font-weight:600}.tbl input.pu{width:100px}.tbl input.pu.mod{border-color:var(--sand);background:color-mix(in srgb,var(--sand) 10%,var(--card))}
 .tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px;margin-bottom:8px}.tiles.small{grid-template-columns:repeat(auto-fill,minmax(170px,1fr))}
 .tile{position:relative;text-align:left;display:flex;flex-direction:column;gap:4px;padding:62px 16px 16px;border:1px solid var(--line);border-radius:16px;background:var(--card);color:var(--ink);font:inherit;cursor:pointer;box-shadow:var(--sh);transition:transform .25s,box-shadow .25s,border-color .25s;animation:rise .45s both}
 .tile.sm{padding:56px 12px 12px;min-height:96px}.tile b{font-size:15px;color:light-dark(var(--navy),#fff)}.tile small{color:var(--mute);font-size:13px;line-height:1.4}
@@ -311,7 +311,7 @@ const PERM_DEF={
   clientsEdit:['Créer / modifier des clients','admin dc rc cz com'],
   commandes:['Consulter les commandes','admin dg dc rc cz com rd mag rl compta caisse'],
   commandeCreer:['Saisir des commandes','admin dc rc cz com caisse rd'],
-  commandeValider:['Valider / refuser des commandes','admin dg dc rc cz'],
+  commandeValider:['Valider / refuser les ventes et commandes (DG)','admin dg'],
   remiseExcep:['Accorder une remise exceptionnelle','admin dg dc rc'],
   depassementCredit:['Autoriser un dépassement de plafond','admin dg dc'],
   prixVente:['Saisir / ajuster le prix au moment de la vente','admin dg dc rc cz com'],
@@ -576,12 +576,28 @@ async function commandeStatut(id,to,{note,force}={}){
   if(to==='validée'){
     if(o.conflits&&o.conflits.length&&!force)fail('Conflits de synchronisation non résolus : recalculez les prix avant validation.');
     const c=G('client',o.client);const t=totals(o);
-    if(o.cond!=='comptant'&&c&&c.plafond>0){const exp=clientSolde(o.client).solde+encoursCommandes(o.client,o.id)+t.ttc;if(exp>c.plafond&&!(force&&can('depassementCredit')))fail(`Plafond de crédit dépassé : exposition ${F(exp)} pour un plafond de ${F(c.plafond)}. Une autorisation de dépassement est requise.`)}
+    if(o.vente){for(const l of o.lines){const s=stock(l.prod,o.depot);if(!cfg().allowNeg&&s.phys<aLivrer(l))fail(`Stock insuffisant au ${dName(o.depot)} : ${pName(l.prod)} (${N(s.phys)} packs en stock pour ${N(aLivrer(l))} à remettre, bonus compris).`)}}
+    if(o.cond!=='comptant'&&c&&c.plafond>0){const exp=clientSolde(o.client).solde+encoursCommandes(o.client,o.id)+(o.vente?Math.max(0,t.ttc-(o.vente.montant||0)):t.ttc);if(exp>c.plafond&&!(force&&can('depassementCredit')))fail(`Plafond de crédit dépassé : exposition ${F(exp)} pour un plafond de ${F(c.plafond)}. Une autorisation de dépassement est requise.`)}
     if(o.besoinVal&&!can('remiseExcep'))fail('Remise exceptionnelle : validation par un responsable habilité requise.');
     if(force)o.depassement={par:meName(),le:nowIso()};
   }
-  o.statut=to;o.hist.push({ts:nowIso(),par:meName(),de:from,a:to,note:note||''});
-  await put('order',o);await audit('Commande '+to,`${o.num}${note?' — '+note:''}`,o.id);return o;
+  o.statut=to;o.hist.push({ts:nowIso(),par:meName(),de:from,a:to,note:note||(to==='validée'&&o.vente?'Vente validée par '+meName():'')});
+  await put('order',o);await audit((o.vente?'Vente ':'Commande ')+to,`${o.num}${note?' — '+note:''}`,o.id);
+  if(to==='validée'&&o.vente&&!o.vente.fait)return await executerVente(o.id);
+  return o;
+}
+/* Une vente validée par le DG : sortie de stock, facture et encaissement, à la date de la vente */
+async function executerVente(id){
+  const o=G('order',id);const v=o.vente;const real=fmtD(new Date());OP_DATE=v.date&&v.date<real?v.date:null;
+  try{
+    const d=await livraisonCreer({depot:o.depot,orderIds:[id],type:'enlèvement',date:v.date||real,internal:true});
+    await livraisonConfirmer(d.id,d.lines.map(l=>l.prevu),(o.consignes||[]).map(k=>({order:id,pkg:k.pkg,qty:k.qty})),'Vente validée par '+meName(),true);
+    const f=(await facturerLivraison(d.id,true))[0];
+    const montant=v.cond==='comptant'?f.ttc:Math.min(v.montant||0,f.ttc);let p=null;
+    if(montant>0)p=await encaisser({client:o.client,invoice:f.id,montant,mode:v.payMode||'Espèces',ref:v.ref,date:v.date||real,internal:true});
+    const oo=clean(G('order',id));oo.vente={...oo.vente,fait:nowIso(),facture:f.id,pay:p?p.id:''};await put('order',oo);
+    return{order:G('order',id),facture:G('invoice',f.id),pay:p};
+  }finally{OP_DATE=null}
 }
 async function commandeRecalculer(id){
   if(!can('commandeValider'))fail('Droit insuffisant.');const o=clean(G('order',id));const c=G('client',o.client);
@@ -613,28 +629,20 @@ async function sync(){
 
 /* ===================== VENTE DIRECTE ===================== */
 async function venteDirecte({client,depot,lines,consignes,payMode,montant,ref,cond,canal,date,com}){
-  if(!online())fail('La saisie d\'une vente exige la confirmation du serveur.');
+  if(!online())fail('La saisie d\'une vente exige la connexion au serveur.');
   const real=fmtD(new Date());date=date||real;if(date>real)fail('La date de vente ne peut pas être dans le futur.');
   cond=cond||'comptant';montant=+montant||0;
   if(cond==='comptant'&&!payMode)fail('Choisissez le mode de paiement (espèces, mobile money…).');
   if(montant>0&&!payMode)fail('Choisissez le mode de paiement du montant versé.');
-  OP_DATE=date<real?date:null;
-  try{
+  for(const l of lines){const q=+l.qty||0;if(!q)continue;const need=q+bonusPour(q);const s=depot?stock(l.prod,depot).phys:0;if(!cfg().allowNeg&&s<need)fail(`Stock insuffisant au ${dName(depot)} : ${pName(l.prod)} (${N(s)} packs en stock pour ${N(need)} à remettre, bonus compris).`)}
   let o=await commandeCreer({client,canal:canal||'direct',depot,lines,consignes,payMode,cond:cond==='comptant'?'comptant':'crédit',date,com});
-  o=clean(o);o.statut='validée';o.hist.push({ts:nowIso(),par:meName(),de:'en attente',a:'validée',note:'Vente saisie ('+(cond==='comptant'?'comptant':'crédit')+')'});
-  const c=G('client',client);const t=totals(o);
-  if(cond==='comptant')montant=t.ttc;
-  if(montant>t.ttc)fail(`Montant versé supérieur au total de la vente (${F(t.ttc)}).`);
-  if(montant<t.ttc&&c.plafond>0){const exp=clientSolde(client).solde+(t.ttc-montant);if(exp>c.plafond&&!can('depassementCredit'))fail(`Plafond de crédit dépassé : ce client devrait ${F(exp)} pour un plafond de ${F(c.plafond)}.`)}
-  for(const l of o.lines){const s=stock(l.prod,depot);if(!cfg().allowNeg&&s.phys<aLivrer(l))fail(`Stock insuffisant au ${dName(depot)} : ${pName(l.prod)} (${N(s.phys)} packs en stock).`)}
-  await put('order',o);
-  const d=await livraisonCreer({depot,orderIds:[o.id],type:'enlèvement',date});
-  await livraisonConfirmer(d.id,d.lines.map(l=>l.prevu),(o.consignes||[]).map(k=>({order:o.id,pkg:k.pkg,qty:k.qty})),'Vente enregistrée');
-  const inv=await facturerLivraison(d.id);const f=inv[0];
-  let p=null;if(montant>0)p=await encaisser({client,invoice:f.id,montant,mode:payMode,ref,date,internal:true});
-  return{order:G('order',o.id),facture:G('invoice',f.id),pay:p};
-  }finally{OP_DATE=null}
+  const t=totals(o);if(montant>t.ttc)fail(`Montant versé supérieur au total de la vente (${F(t.ttc)}).`);
+  o=clean(G('order',o.id));o.vente={cond,montant:cond==='comptant'?t.ttc:montant,payMode,ref:ref||'',date};o.hist.push({ts:nowIso(),par:meName(),a:'en attente',note:'Vente saisie ('+(cond==='comptant'?'comptant':'crédit')+') — en attente de validation du DG'});
+  await put('order',o);await audit('Vente saisie (à valider par le DG)',`${o.num} — ${cName(client)} — ${F(t.ttc)}`,o.id);
+  if(can('commandeValider')&&ME.role==='dg')return await commandeStatut(o.id,'validée');
+  return{order:G('order',o.id),attente:true};
 }
+async function hardCancel(o){const x2=clean(G('order',o.id));x2.statut='annulée';x2.hist.push({ts:nowIso(),par:meName(),a:'annulée',note:'Stock insuffisant à la saisie'});await put('order',x2)}
 
 /* ===================== LIVRAISONS ===================== */
 function restant(o){return o.lines.map(l=>({prod:l.prod,r:aLivrer(l)-(l.livre||0)}))}
@@ -643,8 +651,8 @@ async function vehiculeSave(d){
   const o=d.id?clean(G('veh',d.id)):{id:nid()};Object.assign(o,{immat:d.immat,type:d.type||'',capacite:+d.capacite||0,chauffeur:d.chauffeur||'',livreur:d.livreur||'',chauffeurId:d.chauffeurId||'',statut:d.statut||'disponible'});
   await put('veh',o);await audit('Véhicule enregistré',o.immat,o.id);return o;
 }
-async function livraisonCreer({depot,veh,orderIds,date,cout,type,chauffeur,livreur,chauffeurId}){
-  if(!can('livraisonGerer')&&!(type==='enlèvement'&&can('commandeCreer')))fail('Droit insuffisant.');
+async function livraisonCreer({depot,veh,orderIds,date,cout,type,chauffeur,livreur,chauffeurId,internal}){
+  if(!internal&&!can('livraisonGerer')&&!(type==='enlèvement'&&can('commandeCreer')))fail('Droit insuffisant.');
   if(!orderIds||!orderIds.length)fail('Sélectionnez au moins une commande.');
   const lines=[];
   for(const oid of orderIds){const o=G('order',oid);if(!o)fail('Commande introuvable.');if(!['validée','préparée','livrée partiellement'].includes(o.statut))fail(`${o.num} n'est pas livrable (statut ${o.statut}).`);if(o.depot!==depot)fail(`${o.num} est approvisionnée par un autre dépôt.`);
@@ -663,8 +671,8 @@ async function livraisonEtape(id,to){
   if(to==='chargée')for(const l of d.lines){const s=stock(l.prod,d.depot);if(!cfg().allowNeg&&s.phys<sum(d.lines.filter(x=>x.prod===l.prod),x=>x.prevu))fail(`Stock physique insuffisant au chargement : ${pName(l.prod)}.`)}
   d.statut=to;d.hist.push({ts:nowIso(),par:meName(),a:to});await put('deliv',d);await audit('Livraison '+to,d.num,d.id);return d;
 }
-async function livraisonConfirmer(id,livres,consignes,note){
-  if(!can('livraisonConfirmer')&&!can('livraisonGerer')&&!can('commandeCreer'))fail('Droit insuffisant.');
+async function livraisonConfirmer(id,livres,consignes,note,internal){
+  if(!internal&&!can('livraisonConfirmer')&&!can('livraisonGerer')&&!can('commandeCreer'))fail('Droit insuffisant.');
   if(!online())fail('La confirmation de livraison est une opération sensible : connexion requise.');
   const d=clean(G('deliv',id));if(!['planifiée','chargée','en cours'].includes(d.statut))fail('Livraison déjà clôturée.');
   if(ME.role==='ch'&&d.chauffeurId&&d.chauffeurId!==ME.id)fail('Cette livraison ne vous est pas affectée.');
@@ -682,10 +690,10 @@ async function livraisonConfirmer(id,livres,consignes,note){
 }
 
 /* ===================== FACTURATION ===================== */
-async function facturerLivraison(delivId){
+async function facturerLivraison(delivId,internal){
   if(!online())fail('Connexion requise.');
   const d=G('deliv',delivId);if(!d||d.statut!=='livrée')fail('Seule une livraison confirmée peut être facturée.');
-  if(!can('facturer')&&!(d.type==='enlèvement'&&can('commandeCreer')))fail('Droit insuffisant pour facturer.');
+  if(!internal&&!can('facturer')&&!(d.type==='enlèvement'&&can('commandeCreer')))fail('Droit insuffisant pour facturer.');
   const out=[];
   for(const oid of d.orders){
     if(L('invoice',i=>i.deliv===delivId&&i.order===oid&&i.statut!=='annulée').length)fail(`Double facturation refusée : la livraison ${d.num} est déjà facturée pour cette commande.`);
@@ -826,11 +834,10 @@ async function retourDecider(id,{decision,montant,motif,mode}){
 async function clientSave(d){
   if(!can('clientsEdit'))fail('Droit insuffisant.');if(!d.nom)fail('Nom / raison sociale obligatoire.');if(!d.cat)fail('Catégorie obligatoire.');
   if(d.plafond!==''&&d.plafond!=null&&!isNatInt(d.plafond))fail('Plafond de crédit : montant entier.');
-  if(d.gps&&!/^-?\d+(\.\d+)?\s*,\s*-?\d+(\.\d+)?$/.test(d.gps))fail('GPS : format « latitude, longitude » (ex. 13.5137, 2.1098).');
   const old=d.id?G('client',d.id):null;const o=old?clean(old):{id:nid(),code:online()?nextNum('client'):'HL-'+nid().slice(-5),cree:today(),creePar:ME.id};
   if(ME.role==='com'){d.com=ME.id;if(old&&((d.plafond!=null&&d.plafond!==''&&+old.plafond!==+d.plafond)||old.grille!==d.grille))fail('Le plafond et le tarif applicable sont fixés par la direction commerciale.')}
   if(d.code&&old&&d.code!==old.code){if(L('client').some(c=>c.code===d.code&&c.id!==o.id))fail('Code client déjà utilisé.');o.code=d.code}
-  Object.assign(o,{nom:d.nom.trim(),cat:d.cat,contact:d.contact||'',tel:d.tel||'',email:d.email||'',adresse:d.adresse||'',ville:d.ville||'',zone:d.zone??(old?old.zone:'')??'',gps:d.gps||'',com:d.com||'',grille:d.grille||'',plafond:d.plafond!=null&&d.plafond!==''?+d.plafond:(old?old.plafond||0:0),cond:d.cond||'comptant',delai:+d.delai||0,statut:d.statut||'actif',nif:d.nif||''});
+  Object.assign(o,{nom:d.nom.trim(),cat:d.cat,contact:d.contact||'',tel:d.tel||'',email:d.email||'',adresse:d.adresse||'',ville:d.ville||'',zone:d.zone??(old?old.zone:'')??'',gps:'',com:d.com||'',grille:d.grille||'',plafond:d.plafond!=null&&d.plafond!==''?+d.plafond:(old?old.plafond||0:0),cond:d.cond||'comptant',delai:+d.delai||0,statut:d.statut||'actif',nif:d.nif||''});
   await put('client',o);await audit(old?'Client modifié':'Client créé',`${o.code} ${o.nom}`,o.id);return o;
 }
 
@@ -892,7 +899,7 @@ function notifications(){
   const n=[];const c=cfg().notifs;if(!ME)return n;
   if(c.stock&&can('stocks'))for(const p of prodsActifs())for(const d of L('depot',d=>d.actif!==false)){const s=stock(p.id,d.id);if(p.seuil&&s.dispo<p.seuil)n.push({t:'Rupture',m:`${p.nom} au ${d.nom} : ${N(s.dispo)} packs disponibles (seuil ${N(p.seuil)})`,go:'stocks',lvl:s.dispo<=0?'crit':'warn'})}
   if(c.echues&&can('facturation')){const e=L('invoice',f=>f.statut!=='annulée'&&invEtat(f).echu);if(e.length)n.push({t:'Factures échues',m:`${e.length} facture(s) échue(s) — ${F(sum(e,f=>invEtat(f).reste))} à recouvrer`,go:'facturation',lvl:'crit'})}
-  if(c.aValider&&can('commandeValider')){const a=L('order',o=>o.statut==='en attente'&&scopeOk(o.client));if(a.length)n.push({t:'Commandes à valider',m:`${a.length} commande(s) en attente`,go:'commandes',lvl:'info'})}
+  if(c.aValider&&can('commandeValider')){const a=L('order',o=>o.statut==='en attente'&&scopeOk(o.client));if(a.length)n.push({t:'Validations DG',m:`${a.length} vente(s) / commande(s) à valider`,go:'validations',lvl:'warn'})}
   if(c.conflits&&can('commandeValider')){const a=L('order',o=>o.statut==='en attente'&&o.conflits&&o.conflits.length);if(a.length)n.push({t:'Conflits de synchronisation',m:`${a.length} commande(s) saisie(s) hors connexion à revoir`,go:'commandes',lvl:'warn'})}
   if(c.tarifs&&can('tarifValider')){const a=L('tarif',t=>t.statut==='proposé').length+L('remq',t=>t.statut==='proposé').length;if(a)n.push({t:'Tarifs à valider',m:`${a} proposition(s) en attente`,go:'tarifs',lvl:'info'})}
   if(c.transferts&&can('transfert')){const a=L('transf',t=>t.statut==='expédié'||t.statut==='à expédier');if(a.length)n.push({t:'Transferts',m:`${a.length} transfert(s) à expédier ou réceptionner`,go:'stocks',lvl:'info'})}
@@ -920,6 +927,7 @@ Object.assign(IC,{coin:'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM15 9.5c-.5-1-1
 const ico=(n,s=18)=>`<svg class="ic i-${n}" width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${IC[n]||''}"/></svg>`;
 const PAGES=[
  {id:'tableau',t:'Tableau de bord',ic:'dash',p:'dash',g:'Pilotage'},
+ {id:'validations',t:'Validations DG',ic:'shield',p:'commandeValider',g:'Pilotage'},
  {id:'saisie',t:'Saisie des opérations',ic:'plus',p:'__saisie',g:'Pilotage'},
  {id:'commandes',t:'Commandes & ventes',ic:'cart',p:'commandes',g:'Commercial'},
  {id:'clients',t:'Clients',ic:'users',p:'clients',g:'Commercial'},
@@ -942,7 +950,7 @@ const PAGES=[
 const SALUT={admin:'Administrateur',dg:'DG',dc:'Directeur commercial',rc:'Responsable commercial',cz:'Chef de zone',rd:'Responsable dépôt',rl:'Responsable logistique',compta:'Comptable',caisse:'Caissier',gc:'Gestionnaire des consignes'};
 const salut=()=>ME?(SALUT[ME.role]||ME.nom.split(' ')[0]):'';
 const pageOk=p=>!p.p||(p.p==='__saisie'?saisieTiles().length>0:can(p.p));
-function homePage(){if(!ME)return'aide';const r=ME.role;if(r==='com'||r==='cz')return'terrain';if(r==='dist')return'distributeur';if(r==='ch')return'chauffeur';const f=PAGES.find(p=>p.p&&can(p.p));return f?f.id:'aide'}
+function homePage(){if(!ME)return'aide';const r=ME.role;if(r==='dg'&&L('order',o=>o.statut==='en attente').length)return'validations';if(r==='com'||r==='cz')return'terrain';if(r==='dist')return'distributeur';if(r==='ch')return'chauffeur';const f=PAGES.find(p=>p.p&&can(p.p));return f?f.id:'aide'}
 
 function toast(m,t='ok'){const el=document.createElement('div');el.className='toast '+t;el.textContent=m;$('#toasts').appendChild(el);setTimeout(()=>el.classList.add('out'),t==='err'?6500:3500);setTimeout(()=>el.remove(),t==='err'?7000:4000)}
 let BUSY=false;
@@ -1062,7 +1070,7 @@ function render(){
 }
 function renderChrome(){
   const nav=$('#nav');const fab=$('#fab');if(fab)fab.hidden=!ME||MODE!=='db'&&MODE!=='local'||PAGE==='saisie'||!saisieTiles().length;if(!ME){nav.innerHTML='';$('#who').innerHTML='';return}
-  let g='';nav.innerHTML=PAGES.filter(pageOk).map((p,i)=>{const h=p.g!==g?`<div class="ng">${x(p.g)}</div>`:'';g=p.g;return h+`<a href="#${p.id}" class="${PAGE===p.id?'on':''}" style="--d:${i}"><i class="nic g-${p.g.normalize('NFD').replace(/[^a-z]/gi,'').toLowerCase()}">${ico(p.ic)}</i><span>${x(p.t)}</span></a>`}).join('');
+  let g='';nav.innerHTML=PAGES.filter(pageOk).map((p,i)=>{const h=p.g!==g?`<div class="ng">${x(p.g)}</div>`:'';g=p.g;return h+`<a href="#${p.id}" class="${PAGE===p.id?'on':''}" style="--d:${i}"><i class="nic g-${p.g.normalize('NFD').replace(/[^a-z]/gi,'').toLowerCase()}">${ico(p.ic)}</i><span>${x(p.t)}</span>${p.id==='validations'&&L('order',o=>o.statut==='en attente').length?`<b class="navb">${L('order',o=>o.statut==='en attente').length}</b>`:''}</a>`}).join('');
   const ns=notifications();$('#bellN').textContent=ns.length||'';$('#bellN').hidden=!ns.length;$('#bell').classList.toggle('ring',ns.some(n=>n.lvl==='crit'||n.lvl==='warn'));
   $('#net').innerHTML=online()?`${ico('wifi',16)}<span>${MODE==='db'?'En ligne':'Mode local'}</span>`:`${ico('off',16)}<span>Hors connexion${OUTBOX.length?' · '+OUTBOX.length:''}</span>`;$('#net').className='net '+(online()?'on':'off');
   const imp=REAL&&REAL.role==='admin';
@@ -1208,16 +1216,16 @@ function openOrder(id){
     if(o.conflits&&o.conflits.length)b.push({t:'Recalculer les prix',act:async()=>{await commandeRecalculer(id);toast('Prix recalculés');return true}});
     b.push({t:'Refuser',cls:'danger',act:async()=>{const m=await ask('Refuser la commande','Indiquez le motif du refus.',{field:'Motif',ok:'Refuser',danger:1});if(!m)return false;await commandeStatut(id,'refusée',{note:m});toast('Commande refusée')}});
     if(can('depassementCredit')&&o.cond!=='comptant'&&c.plafond>0)b.push({t:'Valider (avec dépassement)',act:async()=>{await commandeStatut(id,'validée',{force:true,note:'Dépassement de plafond autorisé'});toast('Commande validée')}});
-    b.push({t:'Valider',cls:'primary',act:async()=>{await commandeStatut(id,'validée');toast('Commande validée — stock réservé')}});
+    b.push({t:o.vente?'Valider la vente':'Valider',cls:'primary',act:async()=>{const r=await commandeStatut(id,'validée');toast(r&&r.facture?`Vente validée : facture ${r.facture.num}`:'Commande validée — stock réservé')}});
   }
-  if(st==='validée'&&can('stockMvt'))b.push({t:'Marquer préparée',cls:'primary',act:async()=>{await commandeStatut(id,'préparée');toast('Commande préparée')}});
+  if(st==='validée'&&!o.vente&&can('stockMvt'))b.push({t:'Marquer préparée',cls:'primary',act:async()=>{await commandeStatut(id,'préparée');toast('Commande préparée')}});
   if(['brouillon','en attente','validée','préparée'].includes(st)&&(can('commandeValider')||o.creePar===ME.id))b.push({t:'Annuler',cls:'ghost',act:async()=>{const m=await ask('Annuler la commande','Une commande annulée est conservée dans l\'historique.',{field:'Motif',ok:'Annuler la commande',danger:1});if(!m)return false;await commandeStatut(id,'annulée',{note:m});toast('Commande annulée')}});
   b.push({t:'Bon de commande PDF',cls:'ghost',act:()=>{pdfOrder(o);return false}});
   const invs=L('invoice',f=>f.order===id),dls=L('deliv',d=>d.orders.includes(id));
   modal(`Commande ${o.num}`,`<div class="meta">${badge(st)}<span>${dfr(o.date)}</span><span>${x(CANAUX[o.canal])}</span><span>Dépôt : ${x(dName(o.depot))}</span>${o.com?`<span>Commercial : ${x(uName(o.com))}</span>`:''}</div>
    <div class="two"><div><h4>Client</h4><p><b>${x(c.nom)}</b> · ${x(c.code)}<br>${x(c.cat)} · ${x(c.zone)}<br>${x(c.tel)}</p></div><div><h4>Paiement</h4><p>${x(o.payMode||'—')} · ${x(o.cond)}${o.cond!=='comptant'?` à ${o.delai} jours`:''}${c.plafond?`<br>Plafond : ${F(c.plafond)} · solde actuel : ${F(clientSolde(c.id).solde)}`:''}</p></div></div>
    ${o.conflits&&o.conflits.length?`<div class="note warn"><b>Conflits détectés à la synchronisation :</b> ${x(o.conflits.join(' ; '))}</div>`:''}
-   ${o.besoinVal&&st==='en attente'?`<div class="note warn">Remise exceptionnelle : validation par un responsable habilité requise.</div>`:''}
+   ${st==='en attente'?`<div class="note warn">${o.vente?'Vente':'Commande'} en attente de validation du DG.</div>`:''}${o.besoinVal&&st==='en attente'?`<div class="note warn">Remise exceptionnelle : validation par un responsable habilité requise.</div>`:''}
    ${o.hlTs||o.hl?`<div class="note">Saisie hors connexion le ${dtfr(o.hl&&o.hl.cree||o.hlTs)}${o.hl&&o.hl.synchro?` · synchronisée le ${dtfr(o.hl.synchro)}`:' · en attente de synchronisation'}</div>`:''}
    ${orderLinesHtml(o)}
    ${o.note?`<p><b>Note :</b> ${x(o.note)}</p>`:''}
@@ -1286,7 +1294,7 @@ RENDER.clients=()=>{
   ${rows.length?`<p class="muted small">Total : ${N(T.packs)} packs pris · ${F(T.paye)} payés · ${F(T.du)} de créance due.</p>`:''}`;
 };
 ACT.openClient=d=>openClient(d.id);
-const clientFields=c=>[{k:'nom',l:'Nom / raison sociale',req:1},{k:'cat',l:'Catégorie',type:'select',o:opts.cats(),req:1},{k:'statut',l:'Statut',type:'select',o:['actif','prospect','bloqué','inactif'],empty:false},{k:'contact',l:'Personne à contacter'},{k:'tel',l:'Téléphone',type:'tel'},{k:'email',l:'E-mail',type:'email'},{k:'adresse',l:'Adresse'},{k:'ville',l:'Ville'},{k:'gps',l:'Coordonnées GPS (facultatif)',ph:'13.5137, 2.1098'},{k:'nif',l:'NIF'},
+const clientFields=c=>[{k:'nom',l:'Nom / raison sociale',req:1},{k:'cat',l:'Catégorie',type:'select',o:opts.cats(),req:1},{k:'statut',l:'Statut',type:'select',o:['actif','prospect','bloqué','inactif'],empty:false},{k:'contact',l:'Personne à contacter'},{k:'tel',l:'Téléphone',type:'tel'},{k:'email',l:'E-mail',type:'email'},{k:'adresse',l:'Adresse'},{k:'ville',l:'Ville'},{k:'nif',l:'NIF'},
   ...(ME.role==='com'?[]:[{k:'com',l:'Commercial responsable',type:'select',o:opts.coms()}]),{k:'grille',l:'Tarif applicable',type:'select',o:opts.grilles(),empty:'Selon la catégorie',ro:ME.role==='com'},{k:'cond',l:'Conditions de paiement',type:'select',o:[['comptant','Au comptant'],['crédit','À crédit'],['partiel','Paiement partiel']],empty:false},{k:'delai',l:'Délai de paiement (jours)',type:'number'}];
 ACT.editClient=d=>{const c=d.id?G('client',d.id):{statut:ME.role==='com'?'prospect':'actif',cond:'comptant'};modal(d.id?'Modifier le client':'Nouveau client',form(clientFields(c),c),{wide:1,buttons:[{t:'Annuler',cls:'ghost'},{t:'Enregistrer',cls:'primary',act:async w=>{const o=await clientSave({...readForm(w),id:d.id});toast(`Client ${o.code} enregistré`)}}]})};
 function openClient(id){
@@ -1294,7 +1302,7 @@ function openClient(id){
   const cons=L('pkg').map(k=>({k,e:consClient(id,k.id)})).filter(r=>r.e.remis||r.e.litiges);
   modal(`${c.nom}`,`<div class="meta">${badge(c.statut)}<span>${x(c.code)}</span><span>${x(c.cat)}</span><span>Commercial : ${x(uName(c.com))}</span><span>Tarif : ${x(GRILLES[grilleOf(c)])}</span></div>
    <div class="kpis small">${(()=>{const k=clientChiffres(id);return kpi('Packs pris',N(k.packs),k.bonus?'dont '+N(k.bonus)+' en bonus':'')+kpi('Montant payé',F(k.paye))+kpi('Créance due',F(k.du),'','alert')})()}${kpi('Facturé',F(s.fact))}${kpi('Avance disponible',F(avanceDispo(id)))}${kpi('Emballages détenus',N(sum(cons,r=>r.e.restant)),F(sum(cons,r=>r.e.soldeDepot)))}</div>
-   <p>${x(c.contact)} ${x(c.tel)} ${x(c.email)}<br>${x(c.adresse)} ${x(c.ville)}${c.gps?` · GPS ${x(c.gps)} · <a href="https://www.google.com/maps?q=${encodeURIComponent(c.gps)}" target="_blank" rel="noopener">voir sur la carte</a>`:''}<br>Conditions : ${x(c.cond)}${c.delai?` à ${c.delai} jours`:''}</p>
+   <p>${x(c.contact)} ${x(c.tel)} ${x(c.email)}<br>${x(c.adresse)} ${x(c.ville)}<br>Conditions : ${x(c.cond)}${c.delai?` à ${c.delai} jours`:''}</p>
    <h4>Historique d'achat</h4>${table([{t:'N°',f:o=>x(o.num)},{t:'Date',f:o=>dfr(o.date)},{t:'Packs',n:1,f:o=>N(totals(o).packs)},{t:'TTC',n:1,f:o=>F(totals(o).ttc)},{t:'Statut',f:o=>badge(o.statut)}],os.slice(0,15),{click:'openOrder',empty:'Aucune commande.'})}
    <h4>Factures</h4>${table([{t:'N°',f:f=>x(f.num)},{t:'Date',f:f=>dfr(f.date)},{t:'Échéance',f:f=>dfr(f.echeance)},{t:'TTC',n:1,f:f=>F(f.ttc)},{t:'Reste',n:1,f:f=>F(invEtat(f).reste)},{t:'État',f:f=>badge(invEtat(f).statut)}],fs.slice(0,15),{click:'openInvoice',empty:'Aucune facture.'})}
    <h4>Historique des règlements</h4>${table([{t:'N°',f:p=>x(p.num)},{t:'Date',f:p=>dfr(p.date)},{t:'Type',f:p=>x(p.type)},{t:'Mode',f:p=>x(p.mode)},{t:'Montant',n:1,f:p=>F(p.montant)}],ps.slice(0,15),{empty:'Aucun règlement.'})}
@@ -1302,13 +1310,13 @@ function openClient(id){
    {wide:1,buttons:[...(can('clientsEdit')?[{t:'Modifier',act:()=>{ACT.editClient({id})}}]:[]),{t:'État de compte PDF',cls:'ghost',act:()=>{pdfStatement(id);return false}},...(can('commandeCreer')&&c.statut!=='bloqué'?[{t:'Nouvelle commande',cls:'primary',act:()=>{newOrderModal({client:id})}}]:[])]});
 }
 ACT.xlsClients=()=>xlsxSave(`clients_${today()}.xlsx`,[{name:'Clients',title:'Fichier clients',head:['Code','Nom','Catégorie','Téléphone','Adresse','Commercial','Packs pris','dont bonus','Montant payé','Créance due','Statut'],rows:scopeClients().map(c=>{const k=clientChiffres(c.id);return[c.code,c.nom,c.cat,c.tel,c.adresse,uName(c.com),k.packs,k.bonus,k.paye,k.du,c.statut]})}]);
-ACT.modeleClients=()=>xlsxSave('modele_import_clients.xlsx',[{name:'Clients',title:'Modèle d\'import — une ligne par client à partir de la ligne 5',head:['Nom','Catégorie','Contact','Téléphone','E-mail','Adresse','Ville','Zone','GPS','Plafond','Conditions','Délai','NIF'],rows:[]}]);
+ACT.modeleClients=()=>xlsxSave('modele_import_clients.xlsx',[{name:'Clients',title:'Modèle d\'import — une ligne par client à partir de la ligne 5',head:['Nom','Catégorie','Contact','Téléphone','E-mail','Adresse','Ville','Conditions','Délai','NIF'],rows:[]}]);
 ACT.importClients=()=>{
-  const m=modal('Importer des clients (Excel)',`<p>Utilisez le <a href="#" data-act="modeleClients">modèle d'import</a> : en-têtes <b>Nom, Catégorie, Contact, Téléphone, E-mail, Adresse, Ville, Zone, GPS, Plafond, Conditions, Délai, NIF</b>. Les catégories doivent exister dans le paramétrage.</p><input type="file" id="impF" accept=".xlsx,.xls,.csv"><div id="impR"></div>`,{wide:1,buttons:[{t:'Fermer',cls:'ghost'}]});
+  const m=modal('Importer des clients (Excel)',`<p>Utilisez le <a href="#" data-act="modeleClients">modèle d'import</a> : en-têtes <b>Nom, Catégorie, Contact, Téléphone, E-mail, Adresse, Ville, Conditions, Délai, NIF</b>. Les catégories doivent exister dans le paramétrage.</p><input type="file" id="impF" accept=".xlsx,.xls,.csv"><div id="impR"></div>`,{wide:1,buttons:[{t:'Fermer',cls:'ghost'}]});
   m.querySelector('#impF').onchange=async e=>{const f=e.target.files[0];if(!f)return;if(!window.XLSX)return toast('Module Excel non chargé.','err');
     const wb=XLSX.read(await f.arrayBuffer());const aoa=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{header:1,defval:''});const hi=aoa.findIndex(r=>r.some(c=>String(c).trim().toLowerCase()==='nom'));if(hi<0)return m.querySelector('#impR').innerHTML='<div class="note warn">Colonne « Nom » introuvable.</div>';
     const H=aoa[hi].map(h=>String(h).trim().toLowerCase());const col=n=>H.indexOf(n);const rows=aoa.slice(hi+1).filter(r=>String(r[col('nom')]).trim());
-    const cats=opts.cats();const ok=[],ko=[];for(const r of rows){const g=n=>col(n)>=0?String(r[col(n)]).trim():'';const d={nom:g('nom'),cat:g('catégorie')||g('categorie'),contact:g('contact'),tel:g('téléphone')||g('telephone'),email:g('e-mail')||g('email'),adresse:g('adresse'),ville:g('ville'),zone:g('zone'),gps:g('gps'),plafond:g('plafond').replace(/\s/g,''),cond:(g('conditions')||'comptant').toLowerCase(),delai:g('délai')||g('delai'),nif:g('nif'),statut:'actif'};
+    const cats=opts.cats();const ok=[],ko=[];for(const r of rows){const g=n=>col(n)>=0?String(r[col(n)]).trim():'';const d={nom:g('nom'),cat:g('catégorie')||g('categorie'),contact:g('contact'),tel:g('téléphone')||g('telephone'),email:g('e-mail')||g('email'),adresse:g('adresse'),ville:g('ville'),zone:g('zone'),plafond:g('plafond').replace(/\s/g,''),cond:(g('conditions')||'comptant').toLowerCase(),delai:g('délai')||g('delai'),nif:g('nif'),statut:'actif'};
       if(!cats.includes(d.cat))ko.push(`${d.nom} : catégorie « ${d.cat} » inconnue`);else if(L('client').some(c=>c.nom.toLowerCase()===d.nom.toLowerCase()))ko.push(`${d.nom} : déjà présent`);else ok.push(d)}
     m.querySelector('#impR').innerHTML=`<p><b>${ok.length}</b> client(s) prêt(s) à importer, <b>${ko.length}</b> ligne(s) écartée(s).</p>${ko.length?`<ul class="small">${ko.slice(0,20).map(k=>`<li>${x(k)}</li>`).join('')}</ul>`:''}${ok.length?`<button class="btn primary" id="impGo">Importer ${ok.length} client(s)</button>`:''}`;
     const go=m.querySelector('#impGo');if(go)go.onclick=()=>runQ(async()=>{for(const d of ok){if(d.plafond&&!isNatInt(d.plafond))d.plafond='';if(!['comptant','crédit','partiel'].includes(d.cond))d.cond='comptant';await clientSave(d)}await audit('Import de clients',ok.length+' client(s)');m.close()},`${ok.length} client(s) importé(s)`);};
@@ -1659,7 +1667,7 @@ ACT.tNewOrder=()=>newOrderModal({canal:'terrain'});
 ACT.tPay=()=>payModal();
 ACT.tProspect=()=>modal('Nouveau client / prospect',form(clientFields({}),{statut:'prospect',cond:'comptant'}),{wide:1,buttons:[{t:'Annuler',cls:'ghost'},{t:'Enregistrer',cls:'primary',act:async w=>{const o=await clientSave(readForm(w));toast(`Client ${o.code} enregistré`)}}]});
 ACT.tPlan=()=>modal('Planifier une visite',form([{k:'client',l:'Client',type:'select',o:opts.clients(),req:1},{k:'prevue',l:'Date',type:'date',req:1},{k:'objet',l:'Objet',type:'select',o:['Prise de commande','Recouvrement','Prospection','Suivi / fidélisation','Récupération d\'emballages','Réclamation']}],{prevue:today()}),{buttons:[{t:'Annuler',cls:'ghost'},{t:'Planifier',cls:'primary',act:async w=>{const v=readForm(w);if(!v.client||!v.prevue)fail('Client et date obligatoires.');await put('visit',{id:nid(),com:ME.id,client:v.client,prevue:v.prevue,objet:v.objet,faite:null});toast('Visite planifiée')}}]});
-ACT.tVisit=d=>{const v=d.id?G('visit',d.id):null;modal('Enregistrer une visite',form([{k:'client',l:'Client',type:'select',o:opts.clients(),req:1,ro:!!v},{k:'resultat',l:'Résultat',type:'select',o:['Commande prise','Paiement reçu','Client absent','Pas de besoin','Réclamation','Prospect intéressé','Autre'],req:1},{k:'notes',l:'Compte rendu',type:'textarea'},{k:'gps',l:'Position GPS (facultatif)',ph:'13.51, 2.11'}],{client:v?v.client:''}),{buttons:[{t:'Annuler',cls:'ghost'},{t:'Enregistrer',cls:'primary',act:async w=>{const f=readForm(w);const o=v?clean(v):{id:nid(),com:ME.id,prevue:today()};if(!v&&!f.client)fail('Client obligatoire.');if(!f.resultat)fail('Résultat obligatoire.');Object.assign(o,{client:v?v.client:f.client,faite:today(),ts:nowIso(),resultat:f.resultat,notes:f.notes,gps:f.gps});await put('visit',o);toast(o._hl?'Visite enregistrée hors connexion':'Visite enregistrée')}}]})};
+ACT.tVisit=d=>{const v=d.id?G('visit',d.id):null;modal('Enregistrer une visite',form([{k:'client',l:'Client',type:'select',o:opts.clients(),req:1,ro:!!v},{k:'resultat',l:'Résultat',type:'select',o:['Commande prise','Paiement reçu','Client absent','Pas de besoin','Réclamation','Prospect intéressé','Autre'],req:1},{k:'notes',l:'Compte rendu',type:'textarea'}],{client:v?v.client:''}),{buttons:[{t:'Annuler',cls:'ghost'},{t:'Enregistrer',cls:'primary',act:async w=>{const f=readForm(w);const o=v?clean(v):{id:nid(),com:ME.id,prevue:today()};if(!v&&!f.client)fail('Client obligatoire.');if(!f.resultat)fail('Résultat obligatoire.');Object.assign(o,{client:v?v.client:f.client,faite:today(),ts:nowIso(),resultat:f.resultat,notes:f.notes});await put('visit',o);toast(o._hl?'Visite enregistrée hors connexion':'Visite enregistrée')}}]})};
 ACT.tRap=()=>runQ(async()=>{const t=today();const ex=L('rapport',z=>z.com===ME.id&&z.date===t)[0];const notes=$('#f_rapTxt').value.trim();await put('rapport',{...(ex?clean(ex):{id:nid(),com:ME.id,date:t}),notes})},'Rapport enregistré');
 
 /* ----- Espace distributeur ----- */
@@ -1773,7 +1781,7 @@ function venteModal(pre={}){
   <div class="scroll"><table class="tbl lines"><thead><tr><th>Format</th><th class="num">Stock au dépôt</th><th class="num">Prix / pack (FCFA)</th><th class="num">Nombre de packs pris</th><th class="num">Bonus offert</th><th class="num">Montant</th></tr></thead><tbody>${prods.map(p=>`<tr data-p="${p.id}"><td><b>${x(p.nom)}</b></td><td class="num" data-st>—</td><td class="num" data-pu>${can('prixVente')?`<input class="qty pu" name="p_${p.id}" type="number" inputmode="numeric" min="0" step="5" aria-label="Prix ${x(p.nom)}">`:'—'}</td><td class="num"><input class="qty" name="q_${p.id}" type="number" inputmode="numeric" min="0" step="1" aria-label="Packs ${x(p.nom)}"></td><td class="num up" data-bo>—</td><td class="num" data-mt>—</td></tr>`).join('')}</tbody></table></div>
   ${pk.length?`<details><summary>Emballages consignés remis (casiers, palettes)</summary><div class="grid-form">${pk.map(k=>fld({k:'k_'+k.id,l:`${k.nom} (${F(k.valeur)} l'unité)`,type:'number'})).join('')}</div></details>`:''}
   <div class="grid-form">${fld({k:'payMode',l:'Mode de paiement',type:'select',o:opts.pay()},'Espèces')}<label class="fld" id="vMontW"><span>Montant versé maintenant (FCFA)</span><input name="montant" type="number" inputmode="numeric" min="0" step="1" value="0"><small>0 si rien n'est payé aujourd'hui</small></label>${fld({k:'ref',l:'Référence du paiement (facultatif)'})}</div>
-  <div class="live" id="vTot"></div>`,{wide:1,buttons:[{t:'Annuler',cls:'ghost'},{t:'Enregistrer la vente',cls:'primary',act:async w=>{const v=readForm(w);v.cond=w.querySelector('[name=cond]:checked').value;
+  <div class="live" id="vTot"></div>`,{wide:1,buttons:[{t:'Annuler',cls:'ghost'},{t:'Enregistrer et envoyer au DG',cls:'primary',act:async w=>{const v=readForm(w);v.cond=w.querySelector('[name=cond]:checked').value;
     const lines=prods.map(p=>({prod:p.id,qty:v['q_'+p.id],puSaisi:can('prixVente')?v['p_'+p.id]:undefined})).filter(l=>l.qty!==''&&l.qty!=='0');const consignes=pk.map(k=>({pkg:k.id,qty:v['k_'+k.id]})).filter(k=>k.qty);
     if(!v.client)fail('Choisissez le client ou « Nouveau client ».');
     if(v.client==='__new'){if(!v.nc_nom)fail('Saisissez le nom du nouveau client.');if(L('client').some(c=>c.nom.trim().toLowerCase()===v.nc_nom.toLowerCase()))fail('Un client porte déjà ce nom : choisissez-le dans la liste.');if(!lines.length)fail('Saisissez le nombre de packs pris.');const nc=await clientSave({nom:v.nc_nom,tel:v.nc_tel,cat:v.nc_cat,adresse:v.nc_adr,statut:'actif',cond:v.cond==='comptant'?'comptant':'crédit',delai:v.cond==='comptant'?0:cfg().delaiDefaut,com:ME.role==='com'?ME.id:''});v.client=nc.id;toast(`Client ${nc.code} créé`)}
@@ -1793,9 +1801,30 @@ function venteLive(w){
   const ttc=tot+Math.round(tot*(cfg().tva+(cfg().autreTaxe.taux||0))/100);const vers=+(w.querySelector('[name=montant]').value||0);
   w.querySelector('#vTot').innerHTML=!c?'Choisissez le client pour afficher ses prix.':`${err?`<b class="down">${x(err)}</b><br>`:''}${N(packs)} packs achetés${bonus?` · <b class="up">+ ${N(bonus)} pack${bonus>1?'s':''} offert${bonus>1?'s':''} (bonus)</b> · ${N(packs+bonus)} packs à remettre`:''} · <span class="big">Total ${F(ttc)}</span> · ${cond==='comptant'?`<b class="up">payé comptant : ${F(ttc)}</b>`:`versé : ${F(vers)} · <b class="down">reste à crédit : ${F(Math.max(0,ttc-vers))}</b> · échéance ${dfr(addDays(w.querySelector('[name=date]').value||today(),c.delai||cfg().delaiDefaut))}`}<br><small class="muted">Client ${x(c.nom)} · tarif ${x(GRILLES[gr])}${c.id!=='__new'?' · solde actuel '+F(clientSolde(c.id).solde):' · nouveau client'}${c.plafond?' · plafond '+F(c.plafond):''}</small>`;
 }
-function venteResult(r){const f=r.facture,e=invEtat(f);setTimeout(()=>modal('Vente enregistrée',`<p><b>${x(cName(f.client))}</b> — ${N(sum(f.lines,l=>l.qty))} packs${sum(f.lines,l=>l.bonus||0)?` + <b class="up">${N(sum(f.lines,l=>l.bonus||0))} offerts (bonus)</b>`:''} — <b>${F(f.ttc)}</b></p><p>Facture <b>${x(f.num)}</b> · dépôt ${x(dName(f.depot))} · ${e.reste?`<b class="down">reste à payer ${F(e.reste)}</b> (échéance ${dfr(f.echeance)})`:'<b class="up">payée</b>'}</p><p class="muted small">Le stock du dépôt, le compte du client et le tableau de bord sont mis à jour.</p>`,{buttons:[{t:'Fermer',cls:'ghost'},{t:'Facture PDF',act:()=>{pdfInvoice(f);return false}},...(r.pay?[{t:'Reçu PDF',act:()=>{pdfRecu(r.pay);return false}}]:[]),{t:'Nouvelle vente',cls:'primary',act:()=>{venteModal({depot:f.depot})}}]}),60)}
+function venteResult(r){if(r.attente){const o=r.order,t=totals(o);setTimeout(()=>modal('Vente transmise au DG',`<p><b>${x(cName(o.client))}</b> — ${N(t.packs)} packs${t.bonus?` + <b class="up">${N(t.bonus)} offerts (bonus)</b>`:''} — <b>${F(t.ttc)}</b> · ${o.vente.cond==='comptant'?'au comptant':'à crédit'}</p><p>Vente <b>${x(o.num)}</b> enregistrée et <b>en attente de validation du DG</b>. Le stock, la facture et le paiement seront enregistrés dès sa validation.</p>`,{buttons:[{t:'Fermer',cls:'ghost'},{t:'Bon de commande PDF',act:()=>{pdfOrder(o);return false}},{t:'Nouvelle vente',cls:'primary',act:()=>{venteModal({depot:o.depot})}}]}),60);return}
+  const f=r.facture,e=invEtat(f);setTimeout(()=>modal('Vente enregistrée',`<p><b>${x(cName(f.client))}</b> — ${N(sum(f.lines,l=>l.qty))} packs${sum(f.lines,l=>l.bonus||0)?` + <b class="up">${N(sum(f.lines,l=>l.bonus||0))} offerts (bonus)</b>`:''} — <b>${F(f.ttc)}</b></p><p>Facture <b>${x(f.num)}</b> · dépôt ${x(dName(f.depot))} · ${e.reste?`<b class="down">reste à payer ${F(e.reste)}</b> (échéance ${dfr(f.echeance)})`:'<b class="up">payée</b>'}</p><p class="muted small">Le stock du dépôt, le compte du client et le tableau de bord sont mis à jour.</p>`,{buttons:[{t:'Fermer',cls:'ghost'},{t:'Facture PDF',act:()=>{pdfInvoice(f);return false}},...(r.pay?[{t:'Reçu PDF',act:()=>{pdfRecu(r.pay);return false}}]:[]),{t:'Nouvelle vente',cls:'primary',act:()=>{venteModal({depot:f.depot})}}]}),60)}
 ACT.venteDirecte=()=>venteModal();
 ACT.saisirVente=()=>venteModal();
+
+/* ----- Validations du DG ----- */
+function aValider(){return L('order',o=>o.statut==='en attente'&&!o._hl).sort((a,b)=>a.date.localeCompare(b.date)||a.num.localeCompare(b.num))}
+RENDER.validations=()=>{const os=aValider();const tot=sum(os,o=>totals(o).ttc);
+  const recent=L('order',o=>o.hist.some(h=>(h.a==='validée'||h.a==='refusée')&&h.de==='en attente')).map(o=>({o,h:o.hist.filter(h=>h.de==='en attente'&&(h.a==='validée'||h.a==='refusée')).at(-1)})).sort((a,b)=>b.h.ts.localeCompare(a.h.ts)).slice(0,15);
+  return`<section class="head"><div><h1>Validations du DG</h1><p class="muted">Chaque vente et chaque commande saisie attend votre validation. Une vente validée sort du stock et donne lieu à sa facture et à son encaissement ; une vente refusée n'a aucun effet.</p></div>${os.length>1?`<div class="actions">${btn(`Tout valider (${os.length})`,'valAll',{cls:'primary'})}</div>`:''}</section>
+  <div class="kpis">${kpi('À valider',N(os.length),os.length?'la plus ancienne du '+dfr(os[0].date):'aucune en attente')}${kpi('Montant en attente',F(tot))}${kpi('Ventes à crédit en attente',N(os.filter(o=>o.cond!=='comptant').length))}</div>
+  ${os.length?`<div class="vlist">${os.map(o=>{const t=totals(o),c=G('client',o.client)||{};const mod=o.lines.filter(l=>l.prixSaisi);const sol=clientSolde(o.client).solde;
+   return`<div class="card vcard"><div class="row"><div><b>${x(o.num)}</b> · ${dfr(o.date)} · ${o.vente?`<span class="bdg ${o.vente.cond==='comptant'?'green':'amber'}">Vente ${o.vente.cond==='comptant'?'au comptant':'à crédit'}</span>`:'<span class="bdg blue">Commande à livrer</span>'}</div><div class="big">${F(t.ttc)}</div></div>
+    <p><b>${x(c.nom||'?')}</b> (${x(c.cat||'')}) · ${x(dName(o.depot))} · saisie par ${x(uName(o.creePar)||o.hist[0]?.par||'—')}</p>
+    <p class="muted small">${o.lines.map(l=>`${x(pName(l.prod))} : ${N(l.qty)} packs à ${F(l.pu)}${l.bonus?` (+${N(l.bonus)} bonus)`:''}`).join(' · ')}</p>
+    ${mod.length?`<p class="warnline">Prix modifié par le vendeur : ${mod.map(l=>`${x(pName(l.prod))} ${F(l.pu)} au lieu de ${F(l.prixCat)}`).join(' · ')}</p>`:''}
+    ${o.vente&&o.vente.cond!=='comptant'?`<p class="warnline">Versé : ${F(o.vente.montant||0)} · reste à crédit ${F(Math.max(0,t.ttc-(o.vente.montant||0)))} · créance actuelle du client ${F(Math.max(0,sol))}</p>`:''}
+    ${o.conflits&&o.conflits.length?`<p class="warnline">Conflits : ${x(o.conflits.join(' ; '))}</p>`:''}
+    <div class="row">${btn('Voir le détail','openOrder',{id:o.id,cls:'sm ghost'})}<span class="sp"></span>${btn('Refuser','valNo',{id:o.id,cls:'sm danger'})}${btn('Valider','valOk',{id:o.id,cls:'sm primary'})}</div></div>`}).join('')}</div>`:'<div class="empty">Aucune vente ni commande en attente de validation.</div>'}
+  <div class="card"><h3>Dernières décisions</h3>${table([{t:'Date',f:r=>dtfr(r.h.ts)},{t:'N°',f:r=>x(r.o.num)},{t:'Client',f:r=>x(cName(r.o.client))},{t:'Montant',n:1,f:r=>F(totals(r.o).ttc)},{t:'Décision',f:r=>badge(r.h.a)},{t:'Par',f:r=>x(r.h.par)},{t:'Motif',f:r=>x(r.h.note||'')}],recent,{empty:'Aucune décision pour le moment.'})}</div>`};
+ACT.valOk=d=>runQ(async()=>{const r=await commandeStatut(d.id,'validée');toast(r&&r.facture?`Vente validée : facture ${r.facture.num}`:'Commande validée')});
+ACT.valNo=async d=>{const m=await ask('Refuser','Indiquez le motif du refus (il sera visible par le vendeur).',{field:'Motif',ok:'Refuser',danger:1});if(m)runQ(()=>commandeStatut(d.id,'refusée',{note:m}),'Refusée')};
+ACT.valAll=async()=>{const os=aValider();const ok=await ask('Tout valider',`Valider ${os.length} vente(s) / commande(s) pour ${F(sum(os,o=>totals(o).ttc))} ?`,{ok:'Tout valider'});if(!ok)return;
+  runQ(async()=>{let n=0;const ko=[];for(const o of os){try{await commandeStatut(o.id,'validée');n++}catch(e){ko.push(`${o.num} : ${e.message}`)}}toast(`${n} validée(s)${ko.length?' · '+ko.length+' en erreur':''}`,ko.length?'err':'ok');if(ko.length)setTimeout(()=>modal('Non validées',`<ul>${ko.map(k=>`<li>${x(k)}</li>`).join('')}</ul>`),50)})};
 
 /* ===================== DOCUMENT DE FACTURATION (facture / bon de commande) ===================== */
 function enLettres(n){
@@ -2041,7 +2070,7 @@ async function runSimulation(progress=()=>{}){
         todays.push(G('order',o.id));
       }
       // ventes comptoir
-      if(R()<0.55&&!last){const ls=prods.map((p,i)=>({prod:p.id,qty:i===3||R()<0.4?between(1,8):0})).filter(l=>l.qty>0);try{const lines=ls;const t=lines.reduce((s,l)=>s+l.qty*prixActif(l.prod,'detaillant').prix,0);await venteDirecte({client:comptoir.id,depot:dep[0].id,lines,payMode:'Espèces',montant:t})}catch(e){}}
+      if(R()<0.55&&!last){const ls=prods.map((p,i)=>({prod:p.id,qty:i===3||R()<0.4?between(1,8):0})).filter(l=>l.qty>0);try{const lines=ls;const t=lines.reduce((s,l)=>s+l.qty*prixActif(l.prod,'detaillant').prix,0);{const r=await venteDirecte({client:comptoir.id,depot:dep[0].id,lines,payMode:'Espèces',montant:t});if(r.attente)await commandeStatut(r.order.id,'validée')}}catch(e){}}
       // livraisons du jour, regroupées par dépôt
       for(const dp of dep){const os=todays.filter(o=>o.depot===dp.id);if(!os.length)continue;
         const veh=dp.id===dep[0].id?v1:v2;const chunks=[];let cur=[],tot=0;for(const o of os){const q=totals(o).packs;if(tot+q>veh.capacite&&cur.length){chunks.push(cur);cur=[];tot=0}cur.push(o);tot+=q}if(cur.length)chunks.push(cur);
