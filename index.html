@@ -183,6 +183,9 @@ code{overflow-wrap:anywhere}
 
 .kpis.small .kpi strong{font-size:clamp(16px,1.6vw,20px);white-space:normal}.tbl.sit td:first-child{white-space:nowrap}
 .tbl.sit td.fin{background:var(--sky);font-weight:800}.tbl.sit td.neg{color:var(--red)}
+.seg{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:14px}.seg label{cursor:pointer}.seg input{position:absolute;opacity:0;pointer-events:none}.seg span{display:flex;flex-direction:column;align-items:center;padding:12px;border:2px solid var(--line);border-radius:14px;font-weight:800;font-size:16px;transition:all .2s}.seg small{font-weight:500;color:var(--mute);font-size:12.5px}.seg input:checked+span{border-color:var(--turq);background:color-mix(in srgb,var(--turq) 12%,var(--card));color:light-dark(var(--navy),#fff)}.seg input:focus-visible+span{outline:3px solid color-mix(in srgb,var(--turq) 55%,transparent)}
+.tbl td.low{color:var(--red);font-weight:700}
+.newcli{padding:4px 14px 8px;border:2px dashed var(--turq);border-radius:14px;margin-bottom:14px;background:color-mix(in srgb,var(--turq) 5%,var(--card))}.newcli h4{margin:10px 0}
 .tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px;margin-bottom:8px}.tiles.small{grid-template-columns:repeat(auto-fill,minmax(170px,1fr))}
 .tile{position:relative;text-align:left;display:flex;flex-direction:column;gap:4px;padding:62px 16px 16px;border:1px solid var(--line);border-radius:16px;background:var(--card);color:var(--ink);font:inherit;cursor:pointer;box-shadow:var(--sh);transition:transform .25s,box-shadow .25s,border-color .25s;animation:rise .45s both}
 .tile.sm{padding:56px 12px 12px;min-height:96px}.tile b{font-size:15px;color:light-dark(var(--navy),#fff)}.tile small{color:var(--mute);font-size:13px;line-height:1.4}
@@ -230,8 +233,8 @@ body.nologin .fab{display:none}
 /* ===================== UTILITAIRES ===================== */
 const p2=n=>String(n).padStart(2,'0');
 const fmtD=d=>d.getFullYear()+'-'+p2(d.getMonth()+1)+'-'+p2(d.getDate());
-let SIM_DATE=null,SIM_Q=null;
-const today=()=>SIM_DATE||fmtD(new Date());
+let SIM_DATE=null,SIM_Q=null,OP_DATE=null;
+const today=()=>SIM_DATE||OP_DATE||fmtD(new Date());
 const nowIso=()=>SIM_DATE?new Date(SIM_DATE+'T'+p2(8+Math.floor(Math.random()*9))+':'+p2(Math.floor(Math.random()*60))+':00').toISOString():new Date().toISOString();
 const addDays=(iso,n)=>{const d=new Date(iso+'T12:00:00');d.setDate(d.getDate()+n);return fmtD(d)};
 const dfr=iso=>iso?`${iso.slice(8,10)}/${iso.slice(5,7)}/${iso.slice(0,4)}`:'—';
@@ -329,7 +332,7 @@ const PERM_DEF={
   retourCreer:['Enregistrer un retour','admin dc rc rd mag com'],
   retourControle:['Contrôler un retour','admin rd mag'],
   retourDecision:['Décider d\'un retour','admin dc compta'],
-  objectifs:['Consulter objectifs et performances','admin dg dc rc cz'],
+  objectifs:['Consulter la performance commerciale','admin dg dc rc cz'],
   objectifEdit:['Fixer les objectifs','admin dg dc'],
   reporting:['Rapports et exports','admin dg dc rc compta'],
   terrain:['Espace commercial terrain','com cz'],
@@ -385,7 +388,7 @@ async function audit(action,detail,ref){
 /* ===================== NUMÉROTATION ===================== */
 function nextNum(col){
   const c=cfg();const pre=c.num[col]||col.toUpperCase();const y=today().slice(0,4);const base=`${pre}-${y}-`;
-  let mx=0;for(const o of L(col)){if(o.num&&o.num.startsWith(base)){const n=parseInt(o.num.slice(base.length),10);if(n>mx)mx=n}}
+  let mx=0;for(const o of L(col)){const v=o.num||o.code;if(v&&v.startsWith(base)){const n=parseInt(v.slice(base.length),10);if(n>mx)mx=n}}
   return base+String(mx+1).padStart(c.numPad,'0');
 }
 
@@ -600,19 +603,28 @@ async function sync(){
 }
 
 /* ===================== VENTE DIRECTE ===================== */
-async function venteDirecte({client,depot,lines,consignes,payMode,montant,ref}){
-  if(!online())fail('La vente directe exige la confirmation du serveur.');
-  let o=await commandeCreer({client,canal:'direct',depot,lines,consignes,payMode,cond:+montant>=0?'comptant':'crédit'});
-  o=clean(o);o.statut='validée';o.hist.push({ts:nowIso(),par:meName(),de:'en attente',a:'validée',note:'Vente comptoir'});
+async function venteDirecte({client,depot,lines,consignes,payMode,montant,ref,cond,canal,date,com}){
+  if(!online())fail('La saisie d\'une vente exige la confirmation du serveur.');
+  const real=fmtD(new Date());date=date||real;if(date>real)fail('La date de vente ne peut pas être dans le futur.');
+  cond=cond||'comptant';montant=+montant||0;
+  if(cond==='comptant'&&!payMode)fail('Choisissez le mode de paiement (espèces, mobile money…).');
+  if(montant>0&&!payMode)fail('Choisissez le mode de paiement du montant versé.');
+  OP_DATE=date<real?date:null;
+  try{
+  let o=await commandeCreer({client,canal:canal||'direct',depot,lines,consignes,payMode,cond:cond==='comptant'?'comptant':'crédit',date,com});
+  o=clean(o);o.statut='validée';o.hist.push({ts:nowIso(),par:meName(),de:'en attente',a:'validée',note:'Vente saisie ('+(cond==='comptant'?'comptant':'crédit')+')'});
   const c=G('client',client);const t=totals(o);
-  if(+montant<t.ttc&&c.plafond>0){const exp=clientSolde(client).solde+(t.ttc-(+montant||0));if(exp>c.plafond&&!can('depassementCredit'))fail('Plafond de crédit dépassé pour la part non payée.')}
-  for(const l of o.lines){const s=stock(l.prod,depot);if(!cfg().allowNeg&&s.phys<l.qty)fail(`Stock insuffisant : ${pName(l.prod)} (${N(s.phys)} packs disponibles).`)}
+  if(cond==='comptant')montant=t.ttc;
+  if(montant>t.ttc)fail(`Montant versé supérieur au total de la vente (${F(t.ttc)}).`);
+  if(montant<t.ttc&&c.plafond>0){const exp=clientSolde(client).solde+(t.ttc-montant);if(exp>c.plafond&&!can('depassementCredit'))fail(`Plafond de crédit dépassé : ce client devrait ${F(exp)} pour un plafond de ${F(c.plafond)}.`)}
+  for(const l of o.lines){const s=stock(l.prod,depot);if(!cfg().allowNeg&&s.phys<l.qty)fail(`Stock insuffisant au ${dName(depot)} : ${pName(l.prod)} (${N(s.phys)} packs en stock).`)}
   await put('order',o);
-  const d=await livraisonCreer({depot,orderIds:[o.id],type:'enlèvement',date:today()});
-  await livraisonConfirmer(d.id,d.lines.map(l=>l.prevu),(o.consignes||[]).map(k=>({order:o.id,pkg:k.pkg,qty:k.qty})),'Enlèvement au dépôt');
+  const d=await livraisonCreer({depot,orderIds:[o.id],type:'enlèvement',date});
+  await livraisonConfirmer(d.id,d.lines.map(l=>l.prevu),(o.consignes||[]).map(k=>({order:o.id,pkg:k.pkg,qty:k.qty})),'Vente enregistrée');
   const inv=await facturerLivraison(d.id);const f=inv[0];
-  let p=null;if(+montant>0)p=await encaisser({client,invoice:f.id,montant:Math.min(+montant,f.ttc),mode:payMode,ref});
+  let p=null;if(montant>0)p=await encaisser({client,invoice:f.id,montant,mode:payMode,ref,date,internal:true});
   return{order:G('order',o.id),facture:G('invoice',f.id),pay:p};
+  }finally{OP_DATE=null}
 }
 
 /* ===================== LIVRAISONS ===================== */
@@ -673,7 +685,7 @@ async function facturerLivraison(delivId){
     const cons=(d.consignes||[]).filter(k=>k.order===oid).map(k=>({pkg:k.pkg,qty:k.qty,val:(G('pkg',k.pkg)||{}).valeur||0}));
     const t=totals({lines:ls,tva:o.tva,autre:o.autre,consignes:cons});
     const f={id:nid(),num:nextNum('invoice'),date:today(),nature:'produits',client:o.client,order:oid,orderNum:o.num,deliv:delivId,delivNum:d.num,lines:ls,consignes:cons,brut:t.brut,rem:t.rem,ht:t.ht,tva:t.tva,tauxTva:o.tva,autre:t.autre,tauxAutre:o.autre,ttc:t.ttc,cons:t.cons,
-      echeance:addDays(today(),o.cond==='comptant'?0:(o.delai||0)),canal:o.canal,com:o.com,depot:o.depot,zone:o.zone||(G('client',o.client)||{}).zone||'',statut:'validée',relances:[],echeancier:[],par:meName()};
+      echeance:addDays(today(),o.cond==='comptant'?0:(o.delai||0)),canal:o.canal,cond:o.cond,com:o.com,depot:o.depot,zone:o.zone||(G('client',o.client)||{}).zone||'',statut:'validée',relances:[],echeancier:[],par:meName()};
     await put('invoice',f);out.push(f);await audit('Facture émise',`${f.num} — ${cName(f.client)} — ${F(f.ttc)}`,f.id);
     const oo=clean(G('order',oid));const allInv=oo.lines.every(z=>(z.livre||0)>=z.qty)&&L('deliv',x=>x.orders.includes(oid)&&x.statut==='livrée').every(x=>L('invoice',i=>i.deliv===x.id&&i.order===oid).length);
     if(allInv){oo.hist.push({ts:nowIso(),par:meName(),de:oo.statut,a:'facturée'});oo.statut='facturée';await put('order',oo)}
@@ -686,11 +698,11 @@ function invEtat(f){
   const reste=Math.max(0,f.ttc-paid-av);const echu=reste>0&&f.echeance<today();
   return{paid,av,reste,echu,statut:f.statut==='annulée'?'annulée':reste===0?'soldée':paid+av>0?'partiellement réglée':echu?'échue':'à régler',retard:echu?Math.round((new Date(today())-new Date(f.echeance))/864e5):0};
 }
-async function encaisser({client,invoice,montant,mode,ref,date,type}){
-  if(!(can('encaisser')||can('encaisserTerrain')))fail('Droit insuffisant pour encaisser.');
+async function encaisser({client,invoice,montant,mode,ref,date,type,internal}){
+  if(!internal&&!(can('encaisser')||can('encaisserTerrain')))fail('Droit insuffisant pour encaisser.');
   if(!online())fail('Encaissement : la confirmation du serveur est obligatoire. Aucun encaissement hors connexion.');
   if(!isPosInt(montant))fail('Montant : entier positif en FCFA.');montant=+montant;if(!mode)fail('Mode de paiement obligatoire.');
-  if(ME.role==='com'&&!scopeOk(client))fail('Client hors de votre portefeuille.');
+  if(!internal&&ME.role==='com'&&!scopeOk(client))fail('Client hors de votre portefeuille.');
   type=type||(invoice?'règlement':'avance');date=date||today();
   const dup=L('pay',p=>p.client===client&&(p.invoice||'')===(invoice||'')&&p.montant===montant&&p.date===date&&(p.ref||'')===(ref||'')&&p.mode===mode);
   if(dup.length)fail(`Double encaissement bloqué : un règlement identique (${dup[0].num}) existe déjà pour ce jour.`);
@@ -903,7 +915,7 @@ const PAGES=[
  {id:'commandes',t:'Commandes & ventes',ic:'cart',p:'commandes',g:'Commercial'},
  {id:'clients',t:'Clients',ic:'users',p:'clients',g:'Commercial'},
  {id:'tarifs',t:'Tarifs & remises',ic:'tag',p:'tarifs',g:'Commercial'},
- {id:'objectifs',t:'Objectifs & performance',ic:'target',p:'objectifs',g:'Commercial'},
+ {id:'objectifs',t:'Performance commerciale',ic:'chart',p:'objectifs',g:'Commercial'},
  {id:'produits',t:'Produits',ic:'drop',p:'produits',g:'Logistique'},
  {id:'stocks',t:'Stocks & dépôts',ic:'box',p:'stocks',g:'Logistique'},
  {id:'logistique',t:'Livraisons & véhicules',ic:'truck',p:'logistique',g:'Logistique'},
@@ -1106,7 +1118,8 @@ function kpis(a,b){
   const inv=L('invoice',f=>f.statut!=='annulée'&&f.date>=a&&f.date<=b);const fact=sum(inv,f=>f.ttc);
   const encP=sum(L('pay',p=>!p._hl&&(p.type==='règlement'||p.type==='avance')&&p.date>=a&&p.date<=b),p=>p.montant);
   const encI=sum(L('pay',p=>(p.type==='règlement'||p.type==='imputation')&&inv.some(f=>f.id===p.invoice)),p=>p.montant)+sum(L('avoir',x=>inv.some(f=>f.id===x.invoice)),x=>x.montant);
-  return{ca,packs:sum(r,z=>z.qty),marge:sum(r,z=>z.marge)-av,enc:encP,fact,rec:fact?encI/fact*100:null,rows:r};
+  const pinv=inv.filter(f=>f.nature==='produits');const isC=f=>(f.cond||(G('order',f.order)||{}).cond||'comptant')==='comptant';
+  return{comptant:sum(pinv.filter(isC),f=>f.ttc),credit:sum(pinv.filter(f=>!isC(f)),f=>f.ttc),ca,packs:sum(r,z=>z.qty),marge:sum(r,z=>z.marge)-av,enc:encP,fact,rec:fact?encI/fact*100:null,rows:r};
 }
 const delta=(v,p)=>{if(!p)return v?'<em class="up">nouveau</em>':'';const d=(v-p)/Math.abs(p)*100;return`<em class="${d>=0?'up':'down'}">${d>=0?'▲':'▼'} ${PC(Math.abs(d))} vs période préc.</em>`};
 RENDER.tableau=()=>{
@@ -1122,6 +1135,8 @@ RENDER.tableau=()=>{
   <div class="strip3">${kpi('CA du jour (HT)',F(caJ))}${kpi('CA du mois (HT)',F(caM))}${kpi('CA de l\'année (HT)',F(caA))}</div>
   <div class="kpis">
    ${kpi('Chiffre d\'affaires facturé HT',F(K.ca),delta(K.ca,KP.ca),'big')}
+   ${kpi('Ventes au comptant',F(K.comptant),K.comptant+K.credit?PC(K.comptant/(K.comptant+K.credit)*100)+' des ventes TTC':'')}
+   ${kpi('Ventes à crédit',F(K.credit),K.comptant+K.credit?PC(K.credit/(K.comptant+K.credit)*100)+' des ventes TTC':'')}
    ${kpi('Packs vendus',N(K.packs),delta(K.packs,KP.packs))}
    ${kpi('Marge commerciale',F(K.marge),K.ca?PC(K.marge/K.ca*100)+' du CA':'')}
    ${kpi('Encaissements',F(K.enc),delta(K.enc,KP.enc))}
@@ -1165,7 +1180,7 @@ RENDER.commandes=()=>{
   const q=ST.oq||'';let os=L('order',o=>scopeOk(o.client)).filter(o=>(!ST.os||o.statut===ST.os)&&(!ST.oc||o.canal===ST.oc)&&(!ST.od1||o.date>=ST.od1)&&(!ST.od2||o.date<=ST.od2)&&match(q,o.num,cName(o.client)));
   os.sort((a,b)=>b.date.localeCompare(a.date)||b.num.localeCompare(a.num));
   const cnt=s=>L('order',o=>o.statut===s&&scopeOk(o.client)).length;
-  return`<section class="head"><div><h1>Commandes & ventes</h1><p class="muted">Trois circuits : vente directe au dépôt, commandes des commerciaux terrain et des distributeurs.</p></div><div class="actions">${can('commandeCreer')?btn('Vente comptoir','venteDirecte',{i:'store'})+btn('Nouvelle commande','newOrder',{cls:'primary',i:'plus'}):''}${btn('Excel','xlsOrders',{i:'dl',cls:'ghost'})}</div></section>
+  return`<section class="head"><div><h1>Commandes & ventes</h1><p class="muted">Trois circuits : vente directe au dépôt, commandes des commerciaux terrain et des distributeurs.</p></div><div class="actions">${can('commandeCreer')?btn('Commande à livrer','newOrder',{i:'cart'})+btn('Saisir une vente','saisirVente',{cls:'primary',i:'coin'}):''}${btn('Excel','xlsOrders',{i:'dl',cls:'ghost'})}</div></section>
   <div class="chips">${['en attente','validée','préparée','livrée partiellement','livrée totalement','facturée'].map(s=>`<button class="chip ${ST.os===s?'on':''}" data-act="setSt" data-k="os" data-v="${ST.os===s?'':s}">${x(s)} <b>${cnt(s)}</b></button>`).join('')}</div>
   <div class="filters">${searchBox('oq','N° ou client')}${selF('os','Tous statuts',STATUTS)}${selF('oc','Tous canaux',Object.entries(CANAUX))}${dateF('od1','Du')}${dateF('od2','Au')}</div>
   ${table([{t:'N°',f:o=>`<b>${x(o.num)}</b>${o.hlTs?' <span class="bdg teal" title="Saisie hors connexion">HL</span>':''}${o.conflits&&o.conflits.length?' <span class="bdg red">conflit</span>':''}${o._hl?' <span class="bdg amber">à synchroniser</span>':''}`},{t:'Date',f:o=>dfr(o.date)},{t:'Client',f:o=>x(cName(o.client))},{t:'Canal',f:o=>x(CANAUX[o.canal])},{t:'Dépôt',f:o=>x(dName(o.depot))},{t:'Packs',n:1,f:o=>N(totals(o).packs)},{t:'Montant TTC',n:1,f:o=>F(totals(o).ttc)},{t:'Statut',f:o=>badge(o.statut)}],os,{click:'openOrder',empty:'Aucune commande ne correspond à ces filtres.'})}`;
@@ -1546,19 +1561,18 @@ ACT.openRet=d=>{const r=G('ret',d.id);const b=[];
 
 /* ----- Objectifs ----- */
 RENDER.objectifs=()=>{
-  const tab=tabOf('ob','obj');const per=ST.op||today().slice(0,7);let body='';
+  const tab=['rank','alertes','decl'].includes(ST.ob)?ST.ob:'rank';const per=ST.op||today().slice(0,7);let body='';
   if(tab==='obj'){const os=L('obj',o=>o.periode===per||(o.periode.length===4&&per.startsWith(o.periode)));body=`<div class="filters"><label class="dlab"><span>Période</span><input type="month" data-st="op" value="${per}"></label></div>`+table([{t:'Type',f:o=>x(o.type)},{t:'Cible',f:o=>`<b>${x(objLabel(o))}</b>`},{t:'Période',f:o=>x(o.periode)},{t:'Objectif',n:1,f:o=>o.packs?N(o.packs)+' packs':F(o.ca)},{t:'Réalisé',n:1,f:o=>{const r=realise(o);return o.packs?N(r.packs)+' packs':F(r.ca)}},{t:'Taux',f:o=>{const t=realise(o).taux;return`<div class="bar"><i style="width:${Math.min(100,t)}%" class="${t>=100?'ok':t>=70?'mid':'low'}"></i><span>${PC(t)}</span></div>`}}],os,{click:can('objectifEdit')?'editObj':'',empty:'Aucun objectif pour cette période.'})}
-  if(tab==='rank'){const [a,b]=periodBounds(per);const cs=L('appuser',u=>u.role==='com'||u.role==='cz').map(u=>({u,p:perfCommercial(u.id,a,b),id:u.id})).sort((x1,x2)=>(x2.p.taux??-1)-(x1.p.taux??-1)||x2.p.ca-x1.p.ca);
-    body=`<div class="filters"><label class="dlab"><span>Période</span><input type="month" data-st="op" value="${per}"></label></div>`+table([{t:'Rang',f:r=>`<b>${cs.indexOf(r)+1}</b>`},{t:'Commercial',f:r=>`<b>${x(r.u.nom)}</b>`},{t:'CA HT',n:1,f:r=>F(r.p.ca)},{t:'Packs',n:1,f:r=>N(r.p.packs)},{t:'Réalisation',n:1,f:r=>r.p.taux==null?'sans objectif':PC(r.p.taux)},{t:'Nouveaux clients',n:1,f:r=>N(r.p.nouveaux)},{t:'Clients actifs',n:1,f:r=>`${N(r.p.actifs)} / ${N(r.p.portefeuille)}`},{t:'Visites',n:1,f:r=>N(r.p.visites)},{t:'Recouvrement',n:1,f:r=>r.p.recouvrement==null?'—':PC(r.p.recouvrement)}],cs,{empty:'Aucun commercial enregistré.'})+(cs.length?`<div class="kpis small">${kpi('CA équipe',F(sum(cs,r=>r.p.ca)))}${kpi('Packs équipe',N(sum(cs,r=>r.p.packs)))}${kpi('Visites équipe',N(sum(cs,r=>r.p.visites)))}${kpi('Nouveaux clients',N(sum(cs,r=>r.p.nouveaux)))}</div>`:'')}
+  if(tab==='rank'){const [a,b]=periodBounds(per);const cs=L('appuser',u=>u.role==='com'||u.role==='cz').map(u=>({u,p:perfCommercial(u.id,a,b),id:u.id})).sort((x1,x2)=>x2.p.ca-x1.p.ca);
+    body=`<div class="filters"><label class="dlab"><span>Période</span><input type="month" data-st="op" value="${per}"></label></div>`+table([{t:'Rang',f:r=>`<b>${cs.indexOf(r)+1}</b>`},{t:'Commercial',f:r=>`<b>${x(r.u.nom)}</b>`},{t:'CA HT',n:1,f:r=>F(r.p.ca)},{t:'Packs',n:1,f:r=>N(r.p.packs)},{t:'Nouveaux clients',n:1,f:r=>N(r.p.nouveaux)},{t:'Clients actifs',n:1,f:r=>`${N(r.p.actifs)} / ${N(r.p.portefeuille)}`},{t:'Visites',n:1,f:r=>N(r.p.visites)},{t:'Recouvrement',n:1,f:r=>r.p.recouvrement==null?'—':PC(r.p.recouvrement)}],cs,{empty:'Aucun commercial enregistré.'})+(cs.length?`<div class="kpis small">${kpi('CA équipe',F(sum(cs,r=>r.p.ca)))}${kpi('Packs équipe',N(sum(cs,r=>r.p.packs)))}${kpi('Visites équipe',N(sum(cs,r=>r.p.visites)))}${kpi('Nouveaux clients',N(sum(cs,r=>r.p.nouveaux)))}</div>`:'')}
   if(tab==='alertes'){const ina=clientsInactifs();const t=today().slice(0,7);const prev=(()=>{const d=new Date(t+'-15');d.setMonth(d.getMonth()-1);return fmtD(d).slice(0,7)})();
     const zc=groupBy(ventesLignes(...periodBounds(t)),'zone'),zp=groupBy(ventesLignes(...periodBounds(prev)),'zone');const baisse=zp.map(z=>{const c=zc.find(y=>y.k===z.k);return{z:z.k||'Non renseignée',prev:z.ht,cur:c?c.ht:0}}).filter(z=>z.cur<z.prev).map(z=>({...z,var:(z.cur-z.prev)/z.prev*100}));
-    const dist=L('obj',o=>o.type==='distributeur'&&o.periode===t).map(o=>({o,r:realise(o)})).filter(d=>d.r.taux<70);
     body=`<h3>Clients inactifs (sans commande depuis ${cfg().inactifJours} jours)</h3>${table([{t:'Client',f:r=>`<b>${x(r.c.nom)}</b>`},{t:'Zone',f:r=>x(r.c.zone)},{t:'Commercial',f:r=>x(uName(r.c.com))},{t:'Dernière commande',f:r=>r.last?dfr(r.last):'jamais'}],ina.map(r=>({...r,id:r.c.id})),{click:'openClient',empty:'Aucun client inactif.'})}
     <h3>Zones en baisse (mois en cours vs mois précédent)</h3><p class="muted small">Le mois en cours est encore partiel : comparez en fin de mois pour une lecture définitive.</p>${table([{t:'Zone',f:z=>x(z.z)},{t:'Mois précédent',n:1,f:z=>F(z.prev)},{t:'Mois en cours',n:1,f:z=>F(z.cur)},{t:'Variation',n:1,f:z=>`<b class="down">${PC(z.var)}</b>`}],baisse,{empty:'Aucune zone en baisse.'})}
-    <h3>Distributeurs sous-performants (moins de 70 % de l'objectif du mois)</h3>${table([{t:'Distributeur',f:d=>x(cName(d.o.cible))},{t:'Objectif',n:1,f:d=>d.o.packs?N(d.o.packs)+' packs':F(d.o.ca)},{t:'Réalisé',n:1,f:d=>d.o.packs?N(d.r.packs):F(d.r.ca)},{t:'Taux',n:1,f:d=>`<b class="down">${PC(d.r.taux)}</b>`}],dist,{empty:'Aucun distributeur sous le seuil (ou pas d\'objectif fixé).'})}`}
+`}
   if(tab==='decl'){const ds=L('decl').sort((a,b)=>b.ts.localeCompare(a.ts));body=`<p class="muted">Stocks, ventes et emballages déclarés par les distributeurs. Ces quantités ne modifient jamais le stock réel de l'entreprise ; la vérification sur place est enregistrée à part.</p>`+table([{t:'Date',f:d=>dfr(d.date)},{t:'Distributeur',f:d=>`<b>${x(cName(d.dist))}</b>`},{t:'Type',f:d=>x(d.type)},{t:'Déclaré',f:d=>Object.entries(d.lignes).map(([k,v])=>`${x(d.type==='emballages'?kName(k):pName(k))} : ${N(v)}`).join('<br>')},{t:'Vérifié',f:d=>d.verif?Object.entries(d.verif.lignes).map(([k,v])=>`${x(d.type==='emballages'?kName(k):pName(k))} : ${N(v)}${v!==d.lignes[k]?` <b class="down">(écart ${N(v-(d.lignes[k]||0))})</b>`:''}`).join('<br>')+`<br><small>${x(d.verif.par)}, ${dtfr(d.verif.le)}</small>`:'—'},{t:'',f:d=>!d.verif&&can('declVerif')&&d.type!=='ventes'?btn('Vérifier','verifDecl',{id:d.id,cls:'sm'}):d.verif?badge('vérifié'):badge('déclaré')}],ds,{empty:'Aucune déclaration reçue.'})}
-  return`<section class="head"><div><h1>Objectifs & performance</h1><p class="muted">Objectifs par commercial, distributeur, dépôt, zone et format ; réalisations calculées sur les ventes facturées.</p></div><div class="actions">${can('objectifEdit')?btn('Fixer un objectif','editObj',{cls:'primary',i:'plus'}):''}</div></section>
-  ${tabs('ob',[['obj','Objectifs vs réalisé'],['rank','Classement des commerciaux'],['alertes','Alertes commerciales'],['decl','Déclarations distributeurs']])}${body}`;
+  return`<section class="head"><div><h1>Performance commerciale</h1><p class="muted">Classement des commerciaux, clients inactifs, zones en baisse et déclarations des distributeurs — calculés sur les ventes facturées.</p></div></section>
+  ${tabs('ob',[['rank','Classement des commerciaux'],['alertes','Alertes commerciales'],['decl','Déclarations distributeurs']])}${body}`;
 };
 ACT.editObj=d=>{const o=d.id?G('obj',d.id):{type:'commercial',periode:today().slice(0,7)};const cib=t=>t==='commercial'?opts.coms():t==='distributeur'?L('client',c=>c.cat==='Distributeur').map(c=>[c.id,c.nom]):t==='depot'?opts.depots():t==='zone'?opts.zones():L('prod').map(p=>[p.id,p.nom]);
   const m=modal('Objectif',`<div class="grid-form">${fld({k:'type',l:'Type',type:'select',o:[['commercial','Commercial'],['distributeur','Distributeur'],['depot','Dépôt'],['zone','Zone'],['format','Format']],empty:false},o.type)}<label class="fld"><span>Cible</span><select name="cible" id="oC"></select></label>${fld({k:'periode',l:'Période (AAAA-MM ou AAAA)',ph:'2026-12'},o.periode)}${fld({k:'packs',l:'Objectif en packs',type:'number'},o.packs||'')}${fld({k:'ca',l:'ou objectif en CA HT (FCFA)',type:'number'},o.ca||'')}</div>`,{buttons:[{t:'Annuler',cls:'ghost'},{t:'Enregistrer',cls:'primary',act:async w=>{const v=readForm(w);if(!/^\d{4}(-\d{2})?$/.test(v.periode))fail('Période : AAAA-MM ou AAAA.');await objectifSave({...v,id:d.id});toast('Objectif enregistré')}}]});
@@ -1577,6 +1591,7 @@ const REPORTS={
  com:['Ventes par commercial',(a,b)=>{const g=groupBy(ventesLignes(a,b),'com',k=>k?uName(k):'Sans commercial');return{head:['Commercial','Packs','CA HT','Marge'],rows:g.map(z=>[z.lab,z.qty,z.ht,z.marge])}}],
  dist:['Ventes par distributeur',(a,b)=>{const g=groupBy(ventesLignes(a,b).filter(z=>z.dist),'dist',cName);return{head:['Distributeur','Packs','CA HT','Marge'],rows:g.map(z=>[z.lab,z.qty,z.ht,z.marge])}}],
  depot:['Ventes par dépôt',(a,b)=>{const g=groupBy(ventesLignes(a,b),'depot',dName);return{head:['Dépôt','Packs','CA HT','Marge'],rows:g.map(z=>[z.lab,z.qty,z.ht,z.marge])}}],
+ condit:['Ventes au comptant et à crédit par dépôt et par client',(a,b)=>{const m={};for(const f of L('invoice',f=>f.nature==='produits'&&f.statut!=='annulée'&&f.date>=a&&f.date<=b)){const cond=f.cond||(G('order',f.order)||{}).cond||'comptant';const k=f.depot+'|'+f.client;m[k]=m[k]||[dName(f.depot),cName(f.client),0,0,0,0];const pk=sum(f.lines,l=>l.qty);if(cond==='comptant'){m[k][2]+=pk;m[k][3]+=f.ttc}else{m[k][4]+=pk;m[k][5]+=f.ttc}}return{head:['Dépôt','Client','Packs comptant','Montant comptant','Packs crédit','Montant crédit'],rows:Object.values(m).sort((x1,x2)=>x1[0].localeCompare(x2[0])||(x2[3]+x2[5])-(x1[3]+x1[5]))}}],
  client:['Ventes par client',(a,b)=>{const g=groupBy(ventesLignes(a,b),'client',cName);return{head:['Client','Packs','CA HT','Marge'],rows:g.map(z=>[z.lab,z.qty,z.ht,z.marge])}}],
  marge:['Analyse des marges',(a,b)=>{const r=ventesLignes(a,b);const g=groupBy(r,'prod',pName);return{head:['Format','Packs','CA HT','Coût de revient','Marge','Taux de marge'],rows:g.map(z=>[z.lab,z.qty,z.ht,z.ht-z.marge,z.marge,PC(z.ht?z.marge/z.ht*100:0)])}}],
  creances:['Analyse des créances',()=>{const rows=L('invoice',f=>f.statut!=='annulée'&&invEtat(f).reste>0).map(f=>{const e=invEtat(f);return[f.num,dfr(f.date),cName(f.client),uName(f.com),dfr(f.echeance),e.retard,f.ttc,e.reste]}).sort((p,q)=>q[5]-p[5]);return{head:['Facture','Date','Client','Commercial','Échéance','Retard (j)','Montant','Reste dû'],rows}}],
@@ -1586,7 +1601,7 @@ const REPORTS={
  transf:['Historique des transferts',(a,b)=>({head:['N°','Date','De','Vers','Format','Expédié','Reçu','Écart','Statut'],rows:L('transf',t=>t.date>=a&&t.date<=b).flatMap(t=>t.lines.map(l=>[t.num,dfr(t.date),dName(t.de),dName(t.vers),pName(l.prod),l.qty,l.recu??'',l.recu!=null?l.qty-l.recu:'',t.statut]))})],
  liv:['État des livraisons',(a,b)=>({head:['N°','Date','Dépôt','Véhicule','Chauffeur','Commandes','Prévu','Livré','Écart','Coût','Statut'],rows:L('deliv',d=>d.date>=a&&d.date<=b).map(d=>[d.num,dfr(d.date),dName(d.depot),(G('veh',d.veh)||{}).immat||'',d.chauffeur,d.orders.length,sum(d.lines,l=>l.prevu),sum(d.lines,l=>l.livre||0),d.ecartTotal||0,d.cout||0,d.statut])})],
  cons:['État des consignes',()=>{const rows=[];for(const c of L('client'))for(const k of L('pkg')){const e=consClient(c.id,k.id);if(e.remis)rows.push([c.nom,k.nom,e.remis,e.recup,e.endo,e.perdu,e.restant,e.soldeDepot,e.soldeDu])}return{head:['Client','Emballage','Remis','Récupérés','Endommagés','Perdus','Restants','Valeur détenue','À régulariser'],rows}}],
- perf:['Rapport de performance commerciale',(a,b)=>({head:['Commercial','CA HT','Packs','Réalisation','Nouveaux clients','Clients actifs','Visites','Recouvrement'],rows:L('appuser',u=>u.role==='com'||u.role==='cz').map(u=>{const p=perfCommercial(u.id,a,b);return[u.nom,p.ca,p.packs,p.taux==null?'':PC(p.taux),p.nouveaux,p.actifs,p.visites,p.recouvrement==null?'':PC(p.recouvrement)]})})]
+ perf:['Rapport de performance commerciale',(a,b)=>({head:['Commercial','CA HT','Packs','Nouveaux clients','Clients actifs','Visites','Recouvrement'],rows:L('appuser',u=>u.role==='com'||u.role==='cz').map(u=>{const p=perfCommercial(u.id,a,b);return[u.nom,p.ca,p.packs,p.nouveaux,p.actifs,p.visites,p.recouvrement==null?'':PC(p.recouvrement)]})})]
 };
 RENDER.rapports=()=>{
   const r=ST.rr||'fmtcanal';const a=ST.ra||today().slice(0,7)+'-01',b=ST.rb||today();const def=REPORTS[r];const res=def[1](a,b);
@@ -1612,19 +1627,19 @@ RENDER.terrain=()=>{
   const tab=tabOf('tr','jour');const t=today();const mine=scopeClients();let body='';
   const [ma,mb]=periodBounds(t.slice(0,7));const p=perfCommercial(ME.id,ma,mb);
   if(tab==='jour'){const vis=L('visit',v=>v.com===ME.id&&(v.prevue===t||v.faite===t));const cmd=L('order',o=>o.creePar===ME.id&&o.date===t);const enc=L('pay',q=>q.parId===ME.id&&q.date===t);
-    body=`<div class="kpis small">${kpi('Commandes du jour',N(cmd.length),F(sum(cmd,o=>totals(o).ttc)))}${kpi('Encaissé aujourd\'hui',F(sum(enc,q=>q.montant)))}${kpi('Visites du jour',`${N(vis.filter(v=>v.faite).length)} / ${N(vis.length)}`)}${kpi('Réalisation du mois',p.taux==null?'—':PC(p.taux),N(p.packs)+' packs')}</div>
-    <div class="quick">${btn('Prendre une commande','tNewOrder',{cls:'primary big',i:'cart'})}${btn('Enregistrer une visite','tVisit',{cls:'big',i:'users'})}${can('encaisserTerrain')||can('encaisser')?btn('Encaisser','tPay',{cls:'big',i:'doc'}):''}${btn('Nouveau prospect','tProspect',{cls:'big',i:'plus'})}</div>
+    body=`<div class="kpis small">${kpi('Commandes du jour',N(cmd.length),F(sum(cmd,o=>totals(o).ttc)))}${kpi('Encaissé aujourd\'hui',F(sum(enc,q=>q.montant)))}${kpi('Visites du jour',`${N(vis.filter(v=>v.faite).length)} / ${N(vis.length)}`)}${kpi('CA du mois',F(p.ca),N(p.packs)+' packs')}</div>
+    <div class="quick">${btn('Saisir une vente','saisirVente',{cls:'primary big',i:'coin'})}${btn('Commande à livrer','tNewOrder',{cls:'big',i:'cart'})}${btn('Enregistrer une visite','tVisit',{cls:'big',i:'users'})}${can('encaisserTerrain')||can('encaisser')?btn('Encaisser','tPay',{cls:'big',i:'doc'}):''}${btn('Nouveau prospect','tProspect',{cls:'big',i:'plus'})}</div>
     <h3>Visites prévues aujourd'hui</h3>${vis.length?vis.map(v=>`<div class="card mob"><div class="row"><b>${x(cName(v.client))}</b>${v.faite?badge('clôturé'):badge('planifiée')}</div>${v.faite?`<p>${x(v.resultat)} ${x(v.notes)}</p>`:btn('Enregistrer la visite','tVisit',{id:v.id,cls:'sm'})}</div>`).join(''):'<div class="empty">Aucune visite planifiée aujourd\'hui.</div>'}`}
   if(tab==='cli'){const q=ST.tq||'';body=`<div class="filters">${searchBox('tq','Rechercher un client')}${btn('Nouveau prospect','tProspect',{cls:'sm'})}</div>`+mine.filter(c=>match(q,c.nom,c.code,c.tel,c.ville)).sort((a,b)=>a.nom.localeCompare(b.nom)).map(c=>{const s=clientSolde(c.id).solde;return`<div class="card mob clk" data-act="openClient" data-id="${c.id}"><div class="row"><b>${x(c.nom)}</b>${badge(c.statut)}</div><p>${x(c.cat)} · ${x(c.zone)} · ${x(c.tel)}</p><p>Solde : <b class="${c.plafond&&s>c.plafond?'down':''}">${F(s)}</b>${c.plafond?' / plafond '+F(c.plafond):''}</p></div>`}).join('')||'<div class="empty">Aucun client dans votre portefeuille.</div>'}
   if(tab==='plan'){const vs=L('visit',v=>v.com===ME.id).sort((a,b)=>(b.prevue||b.faite).localeCompare(a.prevue||a.faite));body=`<p>${btn('Planifier une visite','tPlan',{cls:'primary sm',i:'plus'})}</p>`+table([{t:'Date prévue',f:v=>dfr(v.prevue)},{t:'Client',f:v=>x(cName(v.client))},{t:'Réalisée le',f:v=>v.faite?dfr(v.faite):'—'},{t:'Résultat',f:v=>x(v.resultat||'')},{t:'',f:v=>v.faite?'':btn('Enregistrer','tVisit',{id:v.id,cls:'sm'})}],vs,{empty:'Aucune visite.'})}
   if(tab==='tarifs'){const gr=Object.entries(GRILLES);body=`<div class="scroll"><table class="tbl"><thead><tr><th>Format</th>${gr.map(([k,l])=>`<th class="num">${x(l)}</th>`).join('')}</tr></thead><tbody>${prodsActifs().map(p=>`<tr><td><b>${x(p.nom)}</b></td>${gr.map(([k])=>{const t=prixActif(p.id,k);return`<td class="num">${t?F(t.prix):'—'}</td>`}).join('')}</tr>`).join('')}</tbody></table></div><p class="muted small">Consultation seule : les prix sont fixés et validés par la direction commerciale.</p>`+(L('remq',r=>r.statut==='validé').length?`<h4>Remises quantitatives en vigueur</h4><ul class="plain">${L('remq',r=>r.statut==='validé'&&(!r.au||r.au>=t)).map(r=>`<li>${x(r.prod==='*'?'Tous formats':pName(r.prod))} : ${PC(r.pct)} dès ${N(r.min)} packs</li>`).join('')}</ul>`:'')}
-  if(tab==='obj'){const os=L('obj',o=>o.type==='commercial'&&o.cible===ME.id).sort((a,b)=>b.periode.localeCompare(a.periode));body=`<div class="kpis small">${kpi('CA du mois',F(p.ca))}${kpi('Packs du mois',N(p.packs))}${kpi('Réalisation',p.taux==null?'—':PC(p.taux))}${kpi('Nouveaux clients',N(p.nouveaux))}${kpi('Clients actifs',`${N(p.actifs)} / ${N(p.portefeuille)}`)}${kpi('Visites',N(p.visites))}${kpi('Recouvrement',p.recouvrement==null?'—':PC(p.recouvrement))}</div>`+table([{t:'Période',f:o=>x(o.periode)},{t:'Objectif',n:1,f:o=>o.packs?N(o.packs)+' packs':F(o.ca)},{t:'Réalisé',n:1,f:o=>{const r=realise(o);return o.packs?N(r.packs):F(r.ca)}},{t:'Taux',n:1,f:o=>PC(realise(o).taux)}],os,{empty:'Aucun objectif fixé.'})}
+  if(tab==='obj'){body=`<div class="kpis small">${kpi('CA du mois',F(p.ca))}${kpi('Packs du mois',N(p.packs))}${kpi('Nouveaux clients',N(p.nouveaux))}${kpi('Clients actifs',`${N(p.actifs)} / ${N(p.portefeuille)}`)}${kpi('Visites',N(p.visites))}${kpi('Recouvrement',p.recouvrement==null?'—':PC(p.recouvrement))}</div>`}
   if(tab==='rap'){const r=L('rapport',z=>z.com===ME.id&&z.date===t)[0];const vis=L('visit',v=>v.com===ME.id&&v.faite===t);const cmd=L('order',o=>o.creePar===ME.id&&o.date===t);const enc=L('pay',q=>q.parId===ME.id&&q.date===t);
     body=`<div class="card"><h3>Rapport du ${dfr(t)}</h3><p>${N(vis.length)} visite(s) · ${N(cmd.length)} commande(s) pour ${F(sum(cmd,o=>totals(o).ttc))} · ${N(sum(cmd,o=>totals(o).packs))} packs · ${F(sum(enc,q=>q.montant))} encaissés · ${N(L('client',c=>c.creePar===ME.id&&c.cree===t).length)} nouveau(x) client(s)</p>${fld({k:'rapTxt',l:'Observations du jour (concurrence, difficultés, besoins)',type:'textarea'},r?r.notes:'')}${btn('Enregistrer le rapport','tRap',{cls:'primary'})}</div>`+table([{t:'Date',f:z=>dfr(z.date)},{t:'Observations',f:z=>x(z.notes)}],L('rapport',z=>z.com===ME.id).sort((a,b)=>b.date.localeCompare(a.date)).slice(0,30),{empty:'Aucun rapport.'})}
   if(tab==='hist'){const ev=[...L('order',o=>o.creePar===ME.id).map(o=>({d:o.date,t:'Commande',l:`${o.num} — ${cName(o.client)} — ${F(totals(o).ttc)}`,s:o.statut})),...L('visit',v=>v.com===ME.id&&v.faite).map(v=>({d:v.faite,t:'Visite',l:`${cName(v.client)} — ${v.resultat||''}`,s:''})),...L('pay',q=>q.parId===ME.id).map(q=>({d:q.date,t:'Encaissement',l:`${q.num} — ${cName(q.client)} — ${F(q.montant)}`,s:''})),...L('client',c=>c.creePar===ME.id).map(c=>({d:c.cree,t:'Nouveau client',l:c.nom,s:c.statut}))].sort((a,b)=>b.d.localeCompare(a.d));
     body=table([{t:'Date',f:e=>dfr(e.d)},{t:'Activité',f:e=>x(e.t)},{t:'Détail',f:e=>x(e.l)},{t:'',f:e=>e.s?badge(e.s):''}],ev.slice(0,200),{empty:'Aucune activité.'})}
   return`<section class="head"><div><h1>Bienvenue ${x(ME.nom.split(' ')[0])}</h1><p class="muted">${N(mine.length)} client(s) dans votre portefeuille.</p></div></section>${netBar()}
-  ${tabs('tr',[['jour','Aujourd\'hui'],['cli','Clients'],['plan','Visites'],['tarifs','Tarifs'],['obj','Objectifs'],['rap','Rapport du jour'],['hist','Historique']])}${body}`;
+  ${tabs('tr',[['jour','Aujourd\'hui'],['cli','Clients'],['plan','Visites'],['tarifs','Tarifs'],['obj','Mes résultats'],['rap','Rapport du jour'],['hist','Historique']])}${body}`;
 };
 ACT.tNewOrder=()=>newOrderModal({canal:'terrain'});
 ACT.tPay=()=>payModal();
@@ -1639,15 +1654,15 @@ RENDER.distributeur=()=>{
   const tab=tabOf('dt','acc');const s=clientSolde(cid);const gr=grilleOf(c);let body='';
   const os=L('order',o=>o.client===cid).sort((a,b)=>b.date.localeCompare(a.date));const fs=L('invoice',f=>f.client===cid).sort((a,b)=>b.date.localeCompare(a.date));
   if(tab==='acc'){const t=today().slice(0,7);const ob=L('obj',o=>o.type==='distributeur'&&o.cible===cid&&o.periode===t);
-    body=`<div class="kpis">${kpi('Encours à payer',F(s.solde),c.plafond?'plafond '+F(c.plafond):'')}${kpi('Commandes en cours',N(os.filter(o=>['en attente','validée','préparée','livrée partiellement'].includes(o.statut)).length))}${kpi('Factures échues',N(fs.filter(f=>invEtat(f).echu).length),F(sum(fs.filter(f=>invEtat(f).echu),f=>invEtat(f).reste)))}${ob.map(o=>kpi('Objectif du mois',PC(realise(o).taux),o.packs?`${N(realise(o).packs)} / ${N(o.packs)} packs`:`${F(realise(o).ca)} / ${F(o.ca)}`)).join('')}</div><div class="quick">${btn('Passer une commande','dNewOrder',{cls:'primary big',i:'cart'})}${btn('Déclarer mon stock','dDecl',{cls:'big',data:' data-t="stock"'})}${btn('Déclarer mes ventes','dDecl',{cls:'big',data:' data-t="ventes"'})}${btn('Déclarer mes emballages','dDecl',{cls:'big',data:' data-t="emballages"'})}</div>`}
+    body=`<div class="kpis">${kpi('Encours à payer',F(s.solde),c.plafond?'plafond '+F(c.plafond):'')}${kpi('Commandes en cours',N(os.filter(o=>['en attente','validée','préparée','livrée partiellement'].includes(o.statut)).length))}${kpi('Factures échues',N(fs.filter(f=>invEtat(f).echu).length),F(sum(fs.filter(f=>invEtat(f).echu),f=>invEtat(f).reste)))}</div><div class="quick">${btn('Passer une commande','dNewOrder',{cls:'primary big',i:'cart'})}${btn('Déclarer mon stock','dDecl',{cls:'big',data:' data-t="stock"'})}${btn('Déclarer mes ventes','dDecl',{cls:'big',data:' data-t="ventes"'})}${btn('Déclarer mes emballages','dDecl',{cls:'big',data:' data-t="emballages"'})}</div>`}
   if(tab==='cmd')body=table([{t:'N°',f:o=>`<b>${x(o.num)}</b>`},{t:'Date',f:o=>dfr(o.date)},{t:'Packs',n:1,f:o=>N(totals(o).packs)},{t:'Montant',n:1,f:o=>F(totals(o).ttc)},{t:'Statut',f:o=>badge(o.statut)}],os,{click:'openOrder',empty:'Aucune commande.'});
   if(tab==='prix')body=`<div class="scroll"><table class="tbl"><thead><tr><th>Format</th><th class="num">Bouteilles / pack</th><th class="num">Votre prix / pack</th></tr></thead><tbody>${prodsActifs().map(p=>{const t=prixActif(p.id,gr);return`<tr><td>${x(p.nom)}</td><td class="num">${p.bpp}</td><td class="num"><b>${t?F(t.prix):'—'}</b>${t&&t.au?` <small>jusqu'au ${dfr(t.au)}</small>`:''}</td></tr>`}).join('')}</tbody></table></div>`;
   if(tab==='fact')body=table([{t:'N°',f:f=>`<b>${x(f.num)}</b>`},{t:'Date',f:f=>dfr(f.date)},{t:'Échéance',f:f=>dfr(f.echeance)},{t:'Montant',n:1,f:f=>F(f.ttc)},{t:'Reste',n:1,f:f=>F(invEtat(f).reste)},{t:'État',f:f=>badge(invEtat(f).statut)},{t:'',f:f=>btn('PDF','dInvPdf',{id:f.id,cls:'sm ghost'})}],fs,{empty:'Aucune facture.'});
   if(tab==='liv')body=table([{t:'Livraison',f:d=>`<b>${x(d.num)}</b>`},{t:'Date',f:d=>dfr(d.date)},{t:'Packs',n:1,f:d=>N(sum(d.lines.filter(l=>G('order',l.order).client===cid),l=>l.livre??l.prevu))},{t:'Statut',f:d=>badge(d.statut)}],L('deliv',d=>d.orders.some(o=>(G('order',o)||{}).client===cid)).sort((a,b)=>b.date.localeCompare(a.date)),{empty:'Aucune livraison.'});
   if(tab==='pay')body=table([{t:'N°',f:p=>x(p.num)},{t:'Date',f:p=>dfr(p.date)},{t:'Mode',f:p=>x(p.mode)},{t:'Facture',f:p=>x(p.invoice?(G('invoice',p.invoice)||{}).num:'avance')},{t:'Montant',n:1,f:p=>F(p.montant)}],L('pay',p=>p.client===cid).sort((a,b)=>b.date.localeCompare(a.date)),{empty:'Aucun paiement.'});
   if(tab==='decl')body=`<p class="muted">Les quantités déclarées restent distinctes des quantités vérifiées par Bénie.</p>`+table([{t:'Date',f:d=>dfr(d.date)},{t:'Type',f:d=>x(d.type)},{t:'Déclaré',f:d=>Object.entries(d.lignes).map(([k,v])=>`${x(d.type==='emballages'?kName(k):pName(k))} : ${N(v)}`).join('<br>')},{t:'Vérifié',f:d=>d.verif?Object.entries(d.verif.lignes).map(([k,v])=>`${x(d.type==='emballages'?kName(k):pName(k))} : ${N(v)}`).join('<br>'):'—'},{t:'Statut',f:d=>badge(d.verif?'vérifié':'déclaré')}],L('decl',d=>d.dist===cid).sort((a,b)=>b.ts.localeCompare(a.ts)),{empty:'Aucune déclaration.'});
-  if(tab==='perf'){const y=today().slice(0,4);const rows=MOIS.map((m,i)=>{const k=`${y}-${p2(i+1)}`;const r=ventesLignes(...periodBounds(k)).filter(z=>z.client===cid);const o=L('obj',o=>o.type==='distributeur'&&o.cible===cid&&o.periode===k)[0];return{m:m+' '+y,packs:sum(r,z=>z.qty),ca:sum(r,z=>z.ht),o}}).filter(r=>r.packs||r.o);
-    body=table([{t:'Mois',f:r=>x(r.m)},{t:'Packs achetés',n:1,f:r=>N(r.packs)},{t:'Montant HT',n:1,f:r=>F(r.ca)},{t:'Objectif',n:1,f:r=>r.o?(r.o.packs?N(r.o.packs)+' packs':F(r.o.ca)):'—'},{t:'Réalisation',n:1,f:r=>r.o?PC(r.o.packs?r.packs/r.o.packs*100:r.ca/r.o.ca*100):'—'}],rows,{empty:'Aucune donnée cette année.'})}
+  if(tab==='perf'){const y=today().slice(0,4);const rows=MOIS.map((m,i)=>{const k=`${y}-${p2(i+1)}`;const r=ventesLignes(...periodBounds(k)).filter(z=>z.client===cid);return{m:m+' '+y,packs:sum(r,z=>z.qty),ca:sum(r,z=>z.ht)}}).filter(r=>r.packs);
+    body=table([{t:'Mois',f:r=>x(r.m)},{t:'Packs achetés',n:1,f:r=>N(r.packs)},{t:'Montant HT',n:1,f:r=>F(r.ca)}],rows,{empty:'Aucune donnée cette année.'})}
   return`<section class="head"><div><h1>Bienvenue ${x(c.nom)}</h1><p class="muted">Espace distributeur · ${x(c.code)} · tarif ${x(GRILLES[gr])}</p></div></section>${netBar()}
   ${tabs('dt',[['acc','Accueil'],['cmd','Commandes'],['prix','Prix'],['fact','Factures'],['liv','Livraisons'],['pay','Paiements'],['decl','Déclarations'],['perf','Performances']])}${body}`;
 };
@@ -1716,8 +1731,8 @@ RENDER.aide=()=>`<section class="head"><div><h1>Guide d'utilisation</h1><p class
 
 /* ----- Saisie des opérations (page unique) ----- */
 function saisieTiles(){if(!ME)return[];const T=[
- ['Ventes','Commande client','Commande d\'un client (grossiste, boutique, distributeur…) à valider puis livrer','cart','t2',()=>can('commandeCreer')||ME.role==='dist',()=>ME.role==='dist'?ACT.dNewOrder():newOrderModal({canal:ME.role==='com'||ME.role==='cz'?'terrain':undefined})],
- ['Ventes','Vente comptoir','Vente au dépôt payée et enlevée sur place : facture et reçu en une fois','store','t1',()=>can('commandeCreer')&&ME.role!=='com'&&ME.role!=='dist',()=>ACT.venteDirecte()],
+ ['Ventes','Saisir une vente','Vente au comptant ou à crédit, par client et par dépôt : stock, facture et paiement en une fois','coin','t1',()=>can('commandeCreer'),()=>venteModal()],
+ ['Ventes','Commande à livrer','Commande à valider puis livrer plus tard par tournée','cart','t2',()=>can('commandeCreer')||ME.role==='dist',()=>ME.role==='dist'?ACT.dNewOrder():newOrderModal({canal:ME.role==='com'||ME.role==='cz'?'terrain':undefined})],
  ['Ventes','Encaissement','Paiement d\'une facture ou avance d\'un client, avec reçu','wallet','t2',()=>can('encaisser')||can('encaisserTerrain'),()=>payModal()],
  ['Ventes','Retour / réclamation','Packs retournés ou réclamation d\'un client','undo','t4',()=>can('retourCreer'),()=>ACT.newRet()],
  ['Ventes','Visite client','Compte rendu de visite d\'un commercial','users','t3',()=>can('terrain'),()=>ACT.tVisit({})],
@@ -1731,7 +1746,6 @@ function saisieTiles(){if(!ME)return[];const T=[
  ['Référentiels','Nouveau client','Fiche client ou prospect','users','t2',()=>can('clientsEdit'),()=>ME.role==='com'||ME.role==='cz'?ACT.tProspect():ACT.editClient({})],
  ['Référentiels','Importer des clients (Excel)','Ajouter plusieurs clients à partir d\'un fichier Excel','dl','t1',()=>can('clientsEdit')&&ME.role!=='com',()=>ACT.importClients()],
  ['Référentiels','Proposer un tarif','Nouveau prix ou promotion, soumis à validation','tag','t3',()=>can('tarifProposer'),()=>ACT.newTarif()],
- ['Référentiels','Objectif','Objectif mensuel d\'un commercial, distributeur, dépôt ou zone','target','t1',()=>can('objectifEdit'),()=>ACT.editObj({})],
  ['Référentiels','Produit','Fiche produit et conditionnement','drop','t1',()=>can('produitsEdit'),()=>ACT.editProd({})],
  ['Référentiels','Véhicule','Camion de livraison et son chauffeur','truck','t2',()=>can('livraisonGerer'),()=>ACT.editVeh({})]];
  return T.filter(t=>{try{return t[5]()}catch(e){return false}});}
@@ -1743,6 +1757,40 @@ RENDER.saisie=()=>{const ts=saisieTiles();const groups=[...new Set(ts.map(t=>t[0
   <div class="card"><h3>Mes dernières saisies</h3>${table([{t:'Date',f:a=>dtfr(a.ts)},{t:'Opération',f:a=>`<b>${x(a.action)}</b>`},{t:'Détail',f:a=>x(a.detail)}],mine,{empty:'Aucune saisie pour le moment.'})}</div>`};
 ACT.saisieGo=d=>{const t=saisieTiles()[+d.i];document.querySelectorAll('.mwrap.qs').forEach(m=>m.close());if(t)t[6]()};
 ACT.quickSaisie=()=>{const ts=saisieTiles();const m=modal('Que voulez-vous saisir ?',`<div class="tiles small">${ts.map((t,i)=>tileHtml(t,i,true)).join('')}</div>`,{wide:1});m.classList.add('qs')};
+
+/* ----- Saisie d'une vente (comptant ou crédit, par client et par dépôt) ----- */
+function venteModal(pre={}){
+  const prods=prodsActifs();if(!prods.length)return toast('Aucun produit vendable : complétez les fiches produits et les tarifs.','err');
+  const canaux=ME.role==='dist'?[['distributeur',CANAUX.distributeur]]:ME.role==='com'||ME.role==='cz'?[['terrain',CANAUX.terrain]]:Object.entries(CANAUX);
+  const pk=L('pkg',k=>k.actif!==false);const depDef=pre.depot||(ME.depot)||(L('depot').find(d=>d.type==='principal')||{}).id;
+  const m=modal('Saisir une vente',`<div class="seg" role="radiogroup" aria-label="Type de vente"><label><input type="radio" name="cond" value="comptant" checked><span>Au comptant<small>payée maintenant</small></span></label><label><input type="radio" name="cond" value="crédit"><span>À crédit<small>payée plus tard</small></span></label></div>
+  <div class="grid-form">${fld({k:'date',l:'Date de la vente',type:'date',req:1},today())}${fld({k:'depot',l:'Dépôt',type:'select',o:opts.depots(),req:1,empty:false},depDef)}<label class="fld"><span>Client <b class="req">*</b></span><select name="client" id="vCli"><option value="">— choisir —</option>${can('clientsEdit')?'<option value="__new">+ Nouveau client (saisir ci-dessous)</option>':''}${opts.clients().map(([k,l])=>`<option value="${x(k)}"${k===pre.client?' selected':''}>${x(l)}</option>`).join('')}</select></label>${fld({k:'canal',l:'Canal',type:'select',o:canaux,empty:false},canaux[0][0])}</div>
+  <div class="newcli" id="vNC" hidden><h4>Nouveau client</h4><div class="grid-form">${fld({k:'nc_nom',l:'Nom / raison sociale',req:1})}${fld({k:'nc_tel',l:'Téléphone',type:'tel'})}${fld({k:'nc_cat',l:'Catégorie',type:'select',o:opts.cats(),empty:false},'Boutique')}${fld({k:'nc_zone',l:'Zone',type:'select',o:opts.zones()})}${fld({k:'nc_adr',l:'Adresse / quartier'})}</div><p class="muted small">La fiche client est créée en même temps que la vente ; vous pourrez la compléter plus tard dans Clients.</p></div>
+  <div class="scroll"><table class="tbl lines"><thead><tr><th>Format</th><th class="num">Stock au dépôt</th><th class="num">Prix / pack</th><th class="num">Nombre de packs pris</th><th class="num">Montant</th></tr></thead><tbody>${prods.map(p=>`<tr data-p="${p.id}"><td><b>${x(p.nom)}</b></td><td class="num" data-st>—</td><td class="num" data-pu>—</td><td class="num"><input class="qty" name="q_${p.id}" type="number" inputmode="numeric" min="0" step="1" aria-label="Packs ${x(p.nom)}"></td><td class="num" data-mt>—</td></tr>`).join('')}</tbody></table></div>
+  ${pk.length?`<details><summary>Emballages consignés remis (casiers, palettes)</summary><div class="grid-form">${pk.map(k=>fld({k:'k_'+k.id,l:`${k.nom} (${F(k.valeur)} l'unité)`,type:'number'})).join('')}</div></details>`:''}
+  <div class="grid-form">${fld({k:'payMode',l:'Mode de paiement',type:'select',o:opts.pay()},'Espèces')}<label class="fld" id="vMontW"><span>Montant versé maintenant (FCFA)</span><input name="montant" type="number" inputmode="numeric" min="0" step="1" value="0"><small>0 si rien n'est payé aujourd'hui</small></label>${fld({k:'ref',l:'Référence du paiement (facultatif)'})}</div>
+  <div class="live" id="vTot"></div>`,{wide:1,buttons:[{t:'Annuler',cls:'ghost'},{t:'Enregistrer la vente',cls:'primary',act:async w=>{const v=readForm(w);v.cond=w.querySelector('[name=cond]:checked').value;
+    const lines=prods.map(p=>({prod:p.id,qty:v['q_'+p.id]})).filter(l=>l.qty!==''&&l.qty!=='0');const consignes=pk.map(k=>({pkg:k.id,qty:v['k_'+k.id]})).filter(k=>k.qty);
+    if(!v.client)fail('Choisissez le client ou « Nouveau client ».');
+    if(v.client==='__new'){if(!v.nc_nom)fail('Saisissez le nom du nouveau client.');if(L('client').some(c=>c.nom.trim().toLowerCase()===v.nc_nom.toLowerCase()))fail('Un client porte déjà ce nom : choisissez-le dans la liste.');if(!lines.length)fail('Saisissez le nombre de packs pris.');const nc=await clientSave({nom:v.nc_nom,tel:v.nc_tel,cat:v.nc_cat,zone:v.nc_zone,adresse:v.nc_adr,statut:'actif',cond:v.cond==='comptant'?'comptant':'crédit',delai:v.cond==='comptant'?0:cfg().delaiDefaut,com:ME.role==='com'?ME.id:''});v.client=nc.id;toast(`Client ${nc.code} créé`)}
+    const r=await venteDirecte({client:v.client,depot:v.depot,lines,consignes,payMode:v.payMode,montant:v.cond==='comptant'?0:(+v.montant||0),ref:v.ref,cond:v.cond,canal:v.canal,date:v.date,com:ME.role==='com'?ME.id:undefined});
+    venteResult(r)}}],
+   onOpen:w=>{const up=()=>venteLive(w);w.addEventListener('input',up);w.addEventListener('change',up);up();
+     const nc=null;if(nc)nc.onclick=e=>{e.preventDefault();modal('Nouveau client',form(clientFields({}),{statut:'actif',cond:'comptant'}),{wide:1,buttons:[{t:'Annuler',cls:'ghost'},{t:'Enregistrer',cls:'primary',act:async w2=>{const o=await clientSave(readForm(w2));const s=w.querySelector('#vCli');const op=document.createElement('option');op.value=o.id;op.textContent=`${o.nom} (${o.code})`;s.appendChild(op);s.value=o.id;venteLive(w);toast('Client créé')}}]})}}});
+}
+function venteLive(w){
+  const cond=w.querySelector('[name=cond]:checked').value;const cv=w.querySelector('#vCli').value;w.querySelector('#vNC').hidden=cv!=='__new';const c=cv==='__new'?{nom:w.querySelector('[name=nc_nom]').value||'nouveau client',cat:w.querySelector('[name=nc_cat]').value,delai:0,plafond:0,id:'__new'}:G('client',cv);const dep=w.querySelector('[name=depot]').value;const gr=grilleOf(c);
+  w.querySelector('#vMontW').hidden=cond==='comptant';let tot=0,packs=0,err='';
+  for(const tr of $$('tr[data-p]',w)){const p=tr.dataset.p;const q=+(w.querySelector(`[name=q_${p}]`).value||0);const t=c?prixActif(p,gr,w.querySelector('[name=date]').value||today()):null;const s=dep?stock(p,dep).phys:0;
+    tr.querySelector('[data-st]').textContent=dep?N(s):'—';tr.querySelector('[data-st]').classList.toggle('low',q>s);
+    tr.querySelector('[data-pu]').textContent=t?F(t.prix):c?'pas de tarif':'—';const rq=q?remiseQte(p,q):0;const mt=t?Math.round(q*t.prix*(1-rq/100)):0;
+    tr.querySelector('[data-mt]').textContent=q?F(mt)+(rq?` (−${rq} %)`:''):'—';if(q&&!Number.isInteger(q))err='Packs entiers uniquement.';if(q>s)err=`Stock insuffisant au dépôt pour ${pName(p)}.`;tot+=mt;packs+=q}
+  const ttc=tot+Math.round(tot*(cfg().tva+(cfg().autreTaxe.taux||0))/100);const vers=+(w.querySelector('[name=montant]').value||0);
+  w.querySelector('#vTot').innerHTML=!c?'Choisissez le client pour afficher ses prix.':`${err?`<b class="down">${x(err)}</b><br>`:''}${N(packs)} packs · <span class="big">Total ${F(ttc)}</span> · ${cond==='comptant'?`<b class="up">payé comptant : ${F(ttc)}</b>`:`versé : ${F(vers)} · <b class="down">reste à crédit : ${F(Math.max(0,ttc-vers))}</b> · échéance ${dfr(addDays(w.querySelector('[name=date]').value||today(),c.delai||cfg().delaiDefaut))}`}<br><small class="muted">Client ${x(c.nom)} · tarif ${x(GRILLES[gr])}${c.id!=='__new'?' · solde actuel '+F(clientSolde(c.id).solde):' · nouveau client'}${c.plafond?' · plafond '+F(c.plafond):''}</small>`;
+}
+function venteResult(r){const f=r.facture,e=invEtat(f);setTimeout(()=>modal('Vente enregistrée',`<p><b>${x(cName(f.client))}</b> — ${N(sum(f.lines,l=>l.qty))} packs — <b>${F(f.ttc)}</b></p><p>Facture <b>${x(f.num)}</b> · dépôt ${x(dName(f.depot))} · ${e.reste?`<b class="down">reste à payer ${F(e.reste)}</b> (échéance ${dfr(f.echeance)})`:'<b class="up">payée</b>'}</p><p class="muted small">Le stock du dépôt, le compte du client et le tableau de bord sont mis à jour.</p>`,{buttons:[{t:'Fermer',cls:'ghost'},{t:'Facture PDF',act:()=>{pdfInvoice(f);return false}},...(r.pay?[{t:'Reçu PDF',act:()=>{pdfRecu(r.pay);return false}}]:[]),{t:'Nouvelle vente',cls:'primary',act:()=>{venteModal({depot:f.depot})}}]}),60)}
+ACT.venteDirecte=()=>venteModal();
+ACT.saisirVente=()=>venteModal();
 
 /* ===================== SCÉNARIOS DE TEST (PV) ===================== */
 let TEST_MODE=false,TEST_AS=null;
@@ -1881,7 +1929,7 @@ async function runSimulation(progress=()=>{}){
     const qtyFor=c=>{const b={Distributeur:[250,600],Grossiste:[80,300],'Semi-grossiste':[30,120],Supermarché:[40,150],Institution:[30,120],Entreprise:[40,160],'Station-service':[15,50],Hôtel:[15,60]}[c.cat]||[5,25];return between(b[0],b[1])};
     const mix=[0.2,0.3,0.15,0.35];
     // objectifs
-    for(const m of ['2026-09','2026-10','2026-11','2026-12']){for(const [z,u] of Object.entries(coms))await objectifSave({type:'commercial',cible:u.id,periode:m,packs:z.startsWith('Niamey')?String(between(5,7)*1000):String(between(4,6)*1000),ca:''});for(const c of clients.filter(c=>c.cat==='Distributeur'))await objectifSave({type:'distributeur',cible:c.id,periode:m,packs:String(between(6,9)*1000),ca:''})}
+    if(false)for(const m of ['2026-09','2026-10','2026-11','2026-12']){for(const [z,u] of Object.entries(coms))await objectifSave({type:'commercial',cible:u.id,periode:m,packs:z.startsWith('Niamey')?String(between(5,7)*1000):String(between(4,6)*1000),ca:''});for(const c of clients.filter(c=>c.cat==='Distributeur'))await objectifSave({type:'distributeur',cible:c.id,periode:m,packs:String(between(6,9)*1000),ca:''})}
     // échéancier interne des événements
     const payLater=[],recupLater=[];let day=start;let n=0;
     const allDays=[];for(let d='2026-08-31';d<=realToday;d=addDays(d,1))allDays.push(d);
