@@ -1513,7 +1513,7 @@ function pdfStatement(cid){const c=G('client',cid);const s=clientSolde(cid);cons
   const ev=statementRows(cid);pdfTable(doc,['Date','Opération','Pièce','Débit','Crédit','Solde'],ev.map(e=>[dfr(e.d),e.t,e.r,e.deb?N(e.deb):'',e.cre?N(e.cre):'',N(e.s)]),{title:'Compte marchandises (FCFA)',colStyles:{3:{halign:'right'},4:{halign:'right'},5:{halign:'right'}},foot:['','Solde dû','','','',N(s.solde)]});
   const cons=L('pkg').map(k=>({k,e:consClient(cid,k.id)})).filter(r=>r.e.remis);if(cons.length)pdfTable(doc,['Emballage','Remis','Récupérés','Endommagés','Perdus','Détenus','Valeur détenue','À régulariser'],cons.map(r=>[r.k.nom,N(r.e.remis),N(r.e.recup),N(r.e.endo),N(r.e.perdu),N(r.e.restant),N(r.e.soldeDepot),N(r.e.soldeDu)]),{title:'Compte emballages consignés (séparé)'});
   pdfSave(doc,`Etat_de_compte_${c.code}.pdf`)}
-function pdfInvoice(f){const c=G('client',f.client)||{};const doc=pdfNew('FACTURE',[`N° ${f.num}`,`Date : ${dfr(f.date)}`,`Échéance : ${dfr(f.echeance)}`]);if(!doc)return;
+function pdfInvoiceEmb(f){const c=G('client',f.client)||{};const doc=pdfNew('FACTURE',[`N° ${f.num}`,`Date : ${dfr(f.date)}`,`Échéance : ${dfr(f.echeance)}`]);if(!doc)return;
   pdfText(doc,[`Client : ${c.nom} (${c.code})${c.nif?' - NIF '+c.nif:''}`,`${c.adresse||''} ${c.ville||''} - Tél. ${c.tel||''}`,f.orderNum?`Commande ${f.orderNum} - Bon de livraison ${f.delivNum}`:'Régularisation d\'emballages consignés']);
   if(f.nature==='produits'){pdfTable(doc,['Format','Packs','Prix unitaire','Remise','Montant HT'],f.lines.map(l=>[pName(l.prod),N(l.qty),N(l.pu),PC((l.remQ||0)+(l.remX||0)),N(Math.round(l.qty*l.pu*(1-((l.remQ||0)+(l.remX||0))/100)))]),{title:'Produits',colStyles:NR});
     pdfTable(doc,['Récapitulatif','Montant (FCFA)'],[['Montant brut',N(f.brut)],...(f.rem?[['Remises','- '+N(f.rem)]]:[]),['Montant HT',N(f.ht)],...(f.tva?[[`${cfg().tvaLib} ${f.tauxTva} %`,N(f.tva)]]:[]),...(f.autre?[[`${cfg().autreTaxe.lib} ${f.tauxAutre} %`,N(f.autre)]]:[])],{foot:['NET À PAYER (produits)',N(f.ttc)],colStyles:{1:{halign:'right'}}});
@@ -1791,6 +1791,84 @@ function venteLive(w){
 function venteResult(r){const f=r.facture,e=invEtat(f);setTimeout(()=>modal('Vente enregistrée',`<p><b>${x(cName(f.client))}</b> — ${N(sum(f.lines,l=>l.qty))} packs — <b>${F(f.ttc)}</b></p><p>Facture <b>${x(f.num)}</b> · dépôt ${x(dName(f.depot))} · ${e.reste?`<b class="down">reste à payer ${F(e.reste)}</b> (échéance ${dfr(f.echeance)})`:'<b class="up">payée</b>'}</p><p class="muted small">Le stock du dépôt, le compte du client et le tableau de bord sont mis à jour.</p>`,{buttons:[{t:'Fermer',cls:'ghost'},{t:'Facture PDF',act:()=>{pdfInvoice(f);return false}},...(r.pay?[{t:'Reçu PDF',act:()=>{pdfRecu(r.pay);return false}}]:[]),{t:'Nouvelle vente',cls:'primary',act:()=>{venteModal({depot:f.depot})}}]}),60)}
 ACT.venteDirecte=()=>venteModal();
 ACT.saisirVente=()=>venteModal();
+
+/* ===================== DOCUMENT DE FACTURATION (facture / bon de commande) ===================== */
+function enLettres(n){
+  n=Math.round(Math.abs(n));if(n===0)return'zéro';
+  const U=['','un','deux','trois','quatre','cinq','six','sept','huit','neuf','dix','onze','douze','treize','quatorze','quinze','seize','dix-sept','dix-huit','dix-neuf'];
+  const D=['','','vingt','trente','quarante','cinquante','soixante','soixante','quatre-vingt','quatre-vingt'];
+  const sous100=n=>{if(n<20)return U[n];const d=Math.floor(n/10),u=n%10;if(d===7||d===9)return D[d]+(d===7&&u===1?'-et-':'-')+U[10+u];if(d===8)return'quatre-vingt'+(u?'-'+U[u]:'s');return D[d]+(u===1?'-et-un':u?'-'+U[u]:'')};
+  const sous1000=n=>{const c=Math.floor(n/100),r=n%100;let s='';if(c)s=(c>1?U[c]+'-cent':'cent')+(c>1&&!r?'s':'');if(r)s+=(s?'-':'')+sous100(r);return s};
+  const parts=[[1e9,'milliard'],[1e6,'million'],[1e3,'mille']];let s='',r=n;
+  for(const [v,l] of parts){const q=Math.floor(r/v);if(q){if(v===1e3)s+=(s?'-':'')+(q===1?'mille':sous1000(q).replace(/(cent|vingt)s$/,'$1')+'-mille');else s+=(s?'-':'')+sous1000(q)+'-'+l+(q>1?'s':'');r%=v}}
+  if(r)s+=(s?'-':'')+sous1000(r);return s;
+}
+function pdfFacturation(kind,obj){
+  if(!window.jspdf){toast('Module PDF en cours de chargement, réessayez dans un instant.','err');return}
+  const {jsPDF}=window.jspdf;const doc=new jsPDF({unit:'mm',format:'a4'});const so=cfg().societe;
+  const NAVY=[38,44,108],TURQ=[22,174,191],SKY=[231,245,251],GREY=[95,100,130];
+  const isF=kind==='facture';const f=obj;const c=G('client',f.client)||{};
+  const order=isF?G('order',f.order):f;const lines=isF?f.lines:f.lines;
+  const t=isF?{brut:f.brut,rem:f.rem,ht:f.ht,tva:f.tva,autre:f.autre,ttc:f.ttc}:totals(f);
+  const tauxTva=isF?f.tauxTva:f.tva,tauxAutre=isF?f.tauxAutre:f.autre;
+  const e=isF?invEtat(f):null;const cond=(isF?(f.cond||(order||{}).cond):f.cond)||'comptant';
+  // bandeau
+  doc.setFillColor(...NAVY);doc.rect(0,0,210,6,'F');doc.setFillColor(...TURQ);doc.rect(0,6,210,1.2,'F');
+  try{doc.addImage(LOGO,'JPEG',14,11,42,24)}catch(_){}
+  doc.setFont('helvetica','bold');doc.setFontSize(24);doc.setTextColor(...NAVY);doc.text(isF?'FACTURE':'BON DE COMMANDE',196,20,{align:'right'});
+  doc.setFontSize(10);doc.setFont('helvetica','normal');doc.setTextColor(...GREY);
+  const meta=isF?[['N°',f.num],['Date',dfr(f.date)],['Échéance',dfr(f.echeance)]]:[['N°',f.num],['Date',dfr(f.date)],['Statut',f.statut]];
+  meta.forEach(([k,v],i)=>{doc.setFont('helvetica','normal');doc.setTextColor(...GREY);doc.text(pt(k+' :'),160,27+i*5,{align:'right'});doc.setFont('helvetica','bold');doc.setTextColor(20,20,40);doc.text(pt(v),196,27+i*5,{align:'right'})});
+  // émetteur / client
+  let y=44;doc.setDrawColor(220,226,236);doc.setLineWidth(0.3);
+  doc.setFont('helvetica','bold');doc.setFontSize(8.5);doc.setTextColor(...TURQ);doc.text('ÉMETTEUR',14,y);doc.text(isF?'FACTURÉ À':'CLIENT',112,y);
+  doc.setFillColor(...SKY);doc.roundedRect(110,y+2,86,32,2,2,'F');
+  doc.setFontSize(11);doc.setTextColor(...NAVY);doc.text(pt(so.nom||'Bénie'),14,y+7);doc.text(pt(c.nom||'—'),114,y+8);
+  doc.setFont('helvetica','normal');doc.setFontSize(9);doc.setTextColor(50,50,70);
+  const em=[so.adresse&&so.ville?`${so.adresse}, ${so.ville}`:(so.adresse||so.ville||''),so.tel?'Tél. '+so.tel:'',so.email||'',`NIF : ${so.nif||'—'}   RCCM : ${so.rccm||'—'}`].filter(Boolean);
+  em.forEach((l,i)=>doc.text(pt(l),14,y+12+i*4.6));
+  const cl=[`Code client : ${c.code||'—'}   Catégorie : ${c.cat||'—'}`,[c.adresse,c.ville].filter(Boolean).join(', ')||'',c.tel?'Tél. '+c.tel:'',c.nif?'NIF : '+c.nif:''].filter(Boolean);
+  cl.forEach((l,i)=>doc.text(pt(l),114,y+13.5+i*4.6));
+  // références
+  y=82;const refs=[['Commande',isF?(f.orderNum||'—'):f.num],['Bon de livraison',isF?(f.delivNum||'—'):'—'],['Dépôt',dName(isF?f.depot:f.depot)],['Commercial',uName(isF?f.com:f.com)],['Vente',cond==='comptant'?'Au comptant':'À crédit'+((order||f).delai?` (${(order||f).delai} j)`:'')],['Paiement',(order||f).payMode||'—']];
+  doc.autoTable({startY:y,head:[refs.map(r=>pt(r[0]))],body:[refs.map(r=>pt(r[1]))],theme:'plain',styles:{fontSize:8.5,cellPadding:{top:1.5,bottom:1.5,left:2,right:2},textColor:[30,30,50]},headStyles:{textColor:GREY,fontStyle:'normal',fontSize:7.5},margin:{left:14,right:14},tableLineColor:[220,226,236],tableLineWidth:0.3});
+  // lignes
+  y=doc.lastAutoTable.finalY+5;
+  const body=lines.map(l=>{const p=G('prod',l.prod)||{};const r=(l.remQ||0)+(l.remX||0);return[pt(p.nom||'?'),l.bpp?`${l.bpp} bt/pack`:'',N(l.qty),N(l.qty*(l.bpp||0)),N(l.pu),r?PC(r):'—',N(Math.round(l.qty*l.pu*(1-r/100)))]});
+  doc.autoTable({startY:y,head:[['Désignation','Conditionnement','Packs','Bouteilles','Prix unitaire (FCFA)','Remise','Montant HT (FCFA)'].map(pt)],body:body.map(r=>r.map(pt)),foot:[[ 'Total','',N(sum(lines,l=>l.qty)),N(sum(lines,l=>l.qty*(l.bpp||0))),'','',N(t.ht)].map(pt)],theme:'striped',
+    styles:{fontSize:9,cellPadding:2.2},headStyles:{fillColor:NAVY,textColor:255,fontSize:8.5},footStyles:{fillColor:SKY,textColor:NAVY,fontStyle:'bold'},alternateRowStyles:{fillColor:[247,250,253]},
+    columnStyles:{0:{cellWidth:44},2:{halign:'right'},3:{halign:'right'},4:{halign:'right'},5:{halign:'right'},6:{halign:'right',fontStyle:'bold'}},margin:{left:14,right:14}});
+  // totaux
+  y=doc.lastAutoTable.finalY+6;const tot=[['Montant brut',t.brut],...(t.rem?[['Remises','-'+N(t.rem)]]:[]),['Total HT',t.ht],...(t.tva?[[`${cfg().tvaLib} ${tauxTva} %`,t.tva]]:[]),...(t.autre?[[`${cfg().autreTaxe.lib||'Autre taxe'} ${tauxAutre} %`,t.autre]]:[])];
+  doc.setFontSize(9.5);tot.forEach(([k,v],i)=>{doc.setFont('helvetica','normal');doc.setTextColor(...GREY);doc.text(pt(k),140,y+i*5.5);doc.setTextColor(20,20,40);doc.text(typeof v==='number'?N(v):pt(v),196,y+i*5.5,{align:'right'})});
+  let ty=y+tot.length*5.5;doc.setFillColor(...NAVY);doc.roundedRect(118,ty-3.5,78,10,1.5,1.5,'F');doc.setFont('helvetica','bold');doc.setFontSize(11);doc.setTextColor(255);doc.text(isF?'NET À PAYER':'TOTAL TTC',121,ty+3);doc.text(N(t.ttc)+' FCFA',193,ty+3,{align:'right'});
+  ty+=11;
+  if(isF){doc.setFontSize(9.5);[['Déjà réglé',e.paid],...(e.av?[['Avoirs',e.av]]:[]),['Reste à payer',e.reste]].forEach(([k,v],i)=>{doc.setFont('helvetica',k==='Reste à payer'?'bold':'normal');doc.setTextColor(...(k==='Reste à payer'&&v>0?[192,57,43]:[20,20,40]));doc.text(pt(k),140,ty+i*5.5);doc.text(N(v)+' FCFA',196,ty+i*5.5,{align:'right'})});ty+=(e.av?3:2)*5.5}
+  // statut (tampon)
+  const stamp=isF?(e.reste===0?['PAYÉE',[23,138,90]]:e.paid+e.av>0?['PARTIELLEMENT RÉGLÉE',[185,119,14]]:cond==='comptant'?['À RÉGLER',[60,99,216]]:['À CRÉDIT',[192,57,43]]):[f.statut.toUpperCase(),[60,99,216]];
+  doc.setDrawColor(...stamp[1]);doc.setTextColor(...stamp[1]);doc.setLineWidth(0.8);doc.setFont('helvetica','bold');doc.setFontSize(13);const sw=doc.getTextWidth(pt(stamp[0]))+10;doc.roundedRect(14,y-2,sw,10,2,2,'S');doc.text(pt(stamp[0]),14+sw/2,y+5,{align:'center'});
+  if(isF&&e.reste>0){doc.setFontSize(8.5);doc.setFont('helvetica','normal');doc.text(pt(`Échéance : ${dfr(f.echeance)}`),14,y+14)}
+  // montant en lettres
+  y=Math.max(ty,y+20)+4;doc.setDrawColor(220,226,236);doc.setLineWidth(0.3);doc.line(14,y-3,196,y-3);
+  doc.setFont('helvetica','normal');doc.setFontSize(9.5);doc.setTextColor(30,30,50);
+  const lettres=enLettres(t.ttc);const phrase=`Arrêté${isF?'e la présente facture':' le présent bon de commande'} à la somme de : ${lettres.charAt(0).toUpperCase()+lettres.slice(1)} francs CFA (${N(t.ttc)} FCFA).`;
+  const w=doc.splitTextToSize(pt(phrase),182);doc.setFont('helvetica','bold');doc.text(w,14,y+1);y+=w.length*4.6+4;
+  // consignes
+  const cons=isF?f.consignes:(f.consignes||[]);
+  if(cons&&cons.length){doc.autoTable({startY:y,head:[['Emballages consignés remis','Quantité','Valeur unitaire','Valeur'].map(pt)],body:cons.map(k=>[pt(kName(k.pkg)),N(k.qty),N(k.val),N(k.qty*k.val)]),theme:'grid',styles:{fontSize:8.5,cellPadding:1.8},headStyles:{fillColor:[216,145,74],textColor:255},columnStyles:{1:{halign:'right'},2:{halign:'right'},3:{halign:'right'}},margin:{left:14,right:14}});
+    y=doc.lastAutoTable.finalY+3;doc.setFont('helvetica','italic');doc.setFontSize(8);doc.setTextColor(...GREY);doc.text(pt('Emballages consignés : suivis sur un compte séparé, non inclus dans le net à payer. À restituer en bon état.'),14,y+1);y+=5}
+  // signatures
+  y=Math.max(y+6,232);if(y>250){doc.addPage();y=20}
+  doc.setDrawColor(200,206,220);doc.setLineWidth(0.3);doc.roundedRect(14,y,85,30,2,2,'S');doc.roundedRect(111,y,85,30,2,2,'S');
+  doc.setFont('helvetica','bold');doc.setFontSize(8.5);doc.setTextColor(...NAVY);doc.text(isF?'Le client (reçu conforme)':'Le client (bon pour accord)',17,y+5);doc.text(pt(`Pour ${so.nom||'Bénie'} (signature et cachet)`),114,y+5);
+  doc.setFont('helvetica','normal');doc.setFontSize(7.5);doc.setTextColor(...GREY);doc.text('Nom, date et signature',17,y+27);doc.text(pt('Établi par : '+(isF?(f.par||meName()):uName(f.creePar)||meName())),114,y+27);
+  // pied
+  const n=doc.getNumberOfPages();for(let i=1;i<=n;i++){doc.setPage(i);doc.setFillColor(...NAVY);doc.rect(0,289,210,8,'F');doc.setFontSize(7.5);doc.setTextColor(255);
+    doc.text(pt(`${so.nom||'Bénie'} - Une goutte, une vie${so.tel?' - Tél. '+so.tel:''}${so.nif?' - NIF '+so.nif:''}`),14,294);doc.text(pt(isF?'Facture validée non modifiable : toute correction fait l\'objet d\'un avoir.':`Page ${i}/${n}`),196,294,{align:'right'})}
+  return doc;
+}
+function pdfInvoice(f){if(f.nature!=='produits')return pdfInvoiceEmb(f);const d=pdfFacturation('facture',f);if(d)saveFile(`Facture_${f.num}.pdf`,d.output('blob'))}
+function pdfOrder(o){const d=pdfFacturation('commande',o);if(d)saveFile(`Bon_de_commande_${o.num}.pdf`,d.output('blob'))}
 
 /* ===================== SCÉNARIOS DE TEST (PV) ===================== */
 let TEST_MODE=false,TEST_AS=null;
