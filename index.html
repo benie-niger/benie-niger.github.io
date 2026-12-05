@@ -186,7 +186,7 @@ code{overflow-wrap:anywhere}
 .seg{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:14px}.seg label{cursor:pointer}.seg input{position:absolute;opacity:0;pointer-events:none}.seg span{display:flex;flex-direction:column;align-items:center;padding:12px;border:2px solid var(--line);border-radius:14px;font-weight:800;font-size:16px;transition:all .2s}.seg small{font-weight:500;color:var(--mute);font-size:12.5px}.seg input:checked+span{border-color:var(--turq);background:color-mix(in srgb,var(--turq) 12%,var(--card));color:light-dark(var(--navy),#fff)}.seg input:focus-visible+span{outline:3px solid color-mix(in srgb,var(--turq) 55%,transparent)}
 .tbl td.low{color:var(--red);font-weight:700}
 .newcli{padding:4px 14px 8px;border:2px dashed var(--turq);border-radius:14px;margin-bottom:14px;background:color-mix(in srgb,var(--turq) 5%,var(--card))}.newcli h4{margin:10px 0}
-.nw{white-space:nowrap}
+.nw{white-space:nowrap}.tbl input.pu{width:100px}.tbl input.pu.mod{border-color:var(--sand);background:color-mix(in srgb,var(--sand) 10%,var(--card))}
 .tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px;margin-bottom:8px}.tiles.small{grid-template-columns:repeat(auto-fill,minmax(170px,1fr))}
 .tile{position:relative;text-align:left;display:flex;flex-direction:column;gap:4px;padding:62px 16px 16px;border:1px solid var(--line);border-radius:16px;background:var(--card);color:var(--ink);font:inherit;cursor:pointer;box-shadow:var(--sh);transition:transform .25s,box-shadow .25s,border-color .25s;animation:rise .45s both}
 .tile.sm{padding:56px 12px 12px;min-height:96px}.tile b{font-size:15px;color:light-dark(var(--navy),#fff)}.tile small{color:var(--mute);font-size:13px;line-height:1.4}
@@ -314,6 +314,7 @@ const PERM_DEF={
   commandeValider:['Valider / refuser des commandes','admin dg dc rc cz'],
   remiseExcep:['Accorder une remise exceptionnelle','admin dg dc rc'],
   depassementCredit:['Autoriser un dépassement de plafond','admin dg dc'],
+  prixVente:['Saisir / ajuster le prix au moment de la vente','admin dg dc rc cz com'],
   tarifs:['Consulter les tarifs','admin dg dc rc cz com compta caisse'],
   tarifProposer:['Proposer un tarif / une remise','admin dc rc'],
   tarifValider:['Valider un tarif / une remise','admin dg dc'],
@@ -415,7 +416,7 @@ async function saveProd(d){
   if(old&&(old.bpp!==bpp||old.ppp!==ppp))o.condHist.push({le:nowIso(),par:meName(),avant:{bpp:old.bpp,ppp:old.ppp},apres:{bpp,ppp}});
   if(old&&+old.cout!==+d.cout)o.coutHist.push({le:nowIso(),par:meName(),avant:old.cout,apres:+d.cout});
   Object.assign(o,{code:d.code.trim(),nom:d.nom.trim(),format:d.format,vol:+d.vol||0,bpp,ppp,ean:d.ean||'',poids:+d.poids||0,volLog:+d.volLog||0,cout:+d.cout||0,seuil:+d.seuil||0});
-  o.statut=(!bpp||!ppp)?'à compléter':(d.statut||'actif');
+  o.statut=!bpp?'à compléter':(d.statut||'actif');
   await put('prod',o);await audit(old?'Produit modifié':'Produit créé',o.code+' '+o.nom+(old&&o.condHist.length&&o.condHist.at(-1).le===o.maj?' — conditionnement modifié':''),o.id);return o;
 }
 
@@ -487,6 +488,7 @@ function prixActif(prod,grille,date){
   ok.sort((a,b)=>((b.au?1:0)-(a.au?1:0))||b.du.localeCompare(a.du)||(b.valLe||'').localeCompare(a.valLe||''));
   return ok[0];
 }
+function dernierPrix(cid,prod){let best=null;for(const f of L('invoice',f=>f.client===cid&&f.nature==='produits'&&f.statut!=='annulée'))for(const l of f.lines)if(l.prod===prod&&l.pu>0&&(!best||f.date>best.d||(f.date===best.d&&f.num>best.n)))best={d:f.date,n:f.num,pu:l.pu};return best?best.pu:null}
 function remiseQte(prod,qty,date){date=date||today();let best=0;for(const r of L('remq',r=>r.statut==='validé'&&(r.prod==='*'||r.prod===prod)&&qty>=r.min&&r.du<=date&&(!r.au||r.au>=date)))if(r.pct>best)best=r.pct;return best}
 async function tarifProposer({prod,grille,prix,du,au,type,motif}){
   if(!can('tarifProposer'))fail('Droit insuffisant : seuls les responsables autorisés peuvent proposer un prix.');
@@ -527,10 +529,11 @@ function buildLines(client,lines,date,{keepPrices}={}){
     if(l.qty===''||l.qty==null||l.qty===0||l.qty==='0')continue;
     if(!isPosInt(l.qty))fail('Quantités : uniquement des packs entiers et positifs (aucune fraction de pack).');
     const p=G('prod',l.prod);if(!p||p.statut!=='actif')fail(`Produit ${p?p.nom:''} non commercialisable (inactif ou conditionnement incomplet).`);
-    let pu=l.pu;
-    if(!keepPrices||pu==null){const t=prixActif(l.prod,gr,date);if(!t)fail(`Aucun tarif validé pour ${p.nom} — grille ${GRILLES[gr]}. Faites valider un tarif avant de vendre.`);pu=t.prix}
+    let pu=l.pu;const tc=prixActif(l.prod,gr,date);let prixSaisi=false;
+    if(l.puSaisi!=null&&l.puSaisi!==''){if(!can('prixVente'))fail('Vous n\'êtes pas autorisé à modifier le prix de vente.');if(!isPosInt(l.puSaisi))fail(`Prix de ${p.nom} : montant entier positif en FCFA.`);pu=+l.puSaisi;prixSaisi=!tc||tc.prix!==pu}
+    else if(!keepPrices||pu==null){if(!tc)fail(`Aucun tarif pour ${p.nom} — grille ${GRILLES[gr]}. Saisissez le prix ou faites valider un tarif.`);pu=tc.prix}
     const remX=+l.remX||0;if(remX<0||remX>=100)fail('Remise exceptionnelle invalide.');
-    out.push({prod:l.prod,qty:+l.qty,bonus:pu>0?bonusPour(+l.qty):0,pu,remQ:remiseQte(l.prod,+l.qty,date),remX,bpp:p.bpp,cout:p.cout||0});
+    out.push({prod:l.prod,qty:+l.qty,bonus:pu>0?bonusPour(+l.qty):0,pu,prixCat:tc?tc.prix:null,prixSaisi,remQ:remiseQte(l.prod,+l.qty,date),remX,bpp:p.bpp,cout:p.cout||0});
   }
   if(!out.length)fail('Saisissez au moins une ligne avec une quantité.');
   const seen=new Set();for(const l of out){if(seen.has(l.prod))fail('Un même format apparaît deux fois : regroupez les quantités.');seen.add(l.prod)}
@@ -686,7 +689,7 @@ async function facturerLivraison(delivId){
   const out=[];
   for(const oid of d.orders){
     if(L('invoice',i=>i.deliv===delivId&&i.order===oid&&i.statut!=='annulée').length)fail(`Double facturation refusée : la livraison ${d.num} est déjà facturée pour cette commande.`);
-    const o=G('order',oid);const ls=d.lines.filter(l=>l.order===oid&&l.livre>0).map(l=>{const ol=o.lines.find(z=>z.prod===l.prod);const bo=ol.bonus?Math.min(ol.bonus,bonusLibre(l.livre)):0;return{prod:l.prod,qty:l.livre-bo,bonus:bo,pu:ol.pu,remQ:ol.remQ,remX:ol.remX,cout:ol.cout||0,bpp:ol.bpp}});
+    const o=G('order',oid);const ls=d.lines.filter(l=>l.order===oid&&l.livre>0).map(l=>{const ol=o.lines.find(z=>z.prod===l.prod);const bo=ol.bonus?Math.min(ol.bonus,bonusLibre(l.livre)):0;return{prod:l.prod,qty:l.livre-bo,bonus:bo,pu:ol.pu,prixCat:ol.prixCat??null,prixSaisi:!!ol.prixSaisi,remQ:ol.remQ,remX:ol.remX,cout:ol.cout||0,bpp:ol.bpp}});
     if(!ls.length)continue;
     const cons=(d.consignes||[]).filter(k=>k.order===oid).map(k=>({pkg:k.pkg,qty:k.qty,val:(G('pkg',k.pkg)||{}).valeur||0}));
     const t=totals({lines:ls,tva:o.tva,autre:o.autre,consignes:cons});
@@ -1194,7 +1197,7 @@ RENDER.commandes=()=>{
 ACT.setSt=d=>{ST[d.k]=d.v;render()};
 ACT.openOrder=d=>openOrder(d.id);
 ACT.xlsOrders=()=>{const os=L('order',o=>scopeOk(o.client));xlsxSave(`commandes_${today()}.xlsx`,[{name:'Commandes',title:'Liste des commandes',head:['N°','Date','Client','Canal','Commercial','Dépôt','Packs','HT','TVA','TTC','Statut','Mode de paiement','Conditions'],rows:os.map(o=>{const t=totals(o);return[o.num,dfr(o.date),cName(o.client),CANAUX[o.canal],uName(o.com),dName(o.depot),t.packs,t.ht,t.tva,t.ttc,o.statut,o.payMode,o.cond]})}])};
-function orderLinesHtml(o){const t=totals(o);return`<div class="scroll"><table class="tbl"><thead><tr><th>Format</th><th class="num">Packs</th><th class="num">Bouteilles</th><th class="num">Prix unit.</th><th class="num">Remise</th><th class="num">Bonus offert</th><th class="num">Livré</th><th class="num">Montant HT</th></tr></thead><tbody>${o.lines.map(l=>`<tr><td>${x(pName(l.prod))}</td><td class="num">${N(l.qty)}</td><td class="num">${l.bpp?N(l.qty*l.bpp):'—'}</td><td class="num">${F(l.pu)}</td><td class="num">${(l.remQ||0)+(l.remX||0)?PC((l.remQ||0)+(l.remX||0))+(l.remX?' <small>dont '+PC(l.remX)+' excep.</small>':''):'—'}</td><td class="num">${l.bonus?`<b class="up">+${N(l.bonus)}</b>`:'—'}</td><td class="num">${N(l.livre||0)}${l.bonus&&l.livre!=null?' / '+N(aLivrer(l)):''}</td><td class="num">${F(Math.round(l.qty*l.pu*(1-((l.remQ||0)+(l.remX||0))/100)))}</td></tr>`).join('')}</tbody></table></div>
+function orderLinesHtml(o){const t=totals(o);return`<div class="scroll"><table class="tbl"><thead><tr><th>Format</th><th class="num">Packs</th><th class="num">Bouteilles</th><th class="num">Prix unit.</th><th class="num">Remise</th><th class="num">Bonus offert</th><th class="num">Livré</th><th class="num">Montant HT</th></tr></thead><tbody>${o.lines.map(l=>`<tr><td>${x(pName(l.prod))}</td><td class="num">${N(l.qty)}</td><td class="num">${l.bpp?N(l.qty*l.bpp):'—'}</td><td class="num">${F(l.pu)}${l.prixSaisi&&l.prixCat!=null?`<br><small class="muted">tarif ${F(l.prixCat)}</small>`:''}</td><td class="num">${(l.remQ||0)+(l.remX||0)?PC((l.remQ||0)+(l.remX||0))+(l.remX?' <small>dont '+PC(l.remX)+' excep.</small>':''):'—'}</td><td class="num">${l.bonus?`<b class="up">+${N(l.bonus)}</b>`:'—'}</td><td class="num">${N(l.livre||0)}${l.bonus&&l.livre!=null?' / '+N(aLivrer(l)):''}</td><td class="num">${F(Math.round(l.qty*l.pu*(1-((l.remQ||0)+(l.remX||0))/100)))}</td></tr>`).join('')}</tbody></table></div>
   <div class="totals"><div><span>Montant brut</span><b>${F(t.brut)}</b></div>${t.rem?`<div><span>Remises</span><b>− ${F(t.rem)}</b></div>`:''}<div><span>Montant HT</span><b>${F(t.ht)}</b></div>${o.tva?`<div><span>${x(cfg().tvaLib)} ${o.tva} %</span><b>${F(t.tva)}</b></div>`:''}${o.autre?`<div><span>${x(cfg().autreTaxe.lib||'Autre taxe')} ${o.autre} %</span><b>${F(t.autre)}</b></div>`:''}<div class="grand"><span>Total produits TTC</span><b>${F(t.ttc)}</b></div>${t.bonus?`<div><span>Packs offerts (bonus)</span><b class="up">+${N(t.bonus)} packs gratuits</b></div>`:''}</div>
   ${(o.consignes||[]).length?`<div class="cons"><h4>Emballages consignés (hors montant des produits)</h4>${o.consignes.map(k=>`<div>${N(k.qty)} × ${x(kName(k.pkg))} — valeur unitaire ${F(k.val)} = <b>${F(k.qty*k.val)}</b></div>`).join('')}</div>`:''}`}
 function openOrder(id){
@@ -1767,11 +1770,11 @@ function venteModal(pre={}){
   const m=modal('Saisir une vente',`<div class="seg" role="radiogroup" aria-label="Type de vente"><label><input type="radio" name="cond" value="comptant" checked><span>Au comptant<small>payée maintenant</small></span></label><label><input type="radio" name="cond" value="crédit"><span>À crédit<small>payée plus tard</small></span></label></div>
   <div class="grid-form">${fld({k:'date',l:'Date de la vente',type:'date',req:1},today())}${fld({k:'depot',l:'Dépôt',type:'select',o:opts.depots(),req:1,empty:false},depDef)}<label class="fld"><span>Client <b class="req">*</b></span><select name="client" id="vCli"><option value="">— choisir —</option>${can('clientsEdit')?'<option value="__new">+ Nouveau client (saisir ci-dessous)</option>':''}${opts.clients().map(([k,l])=>`<option value="${x(k)}"${k===pre.client?' selected':''}>${x(l)}</option>`).join('')}</select></label>${fld({k:'canal',l:'Canal',type:'select',o:canaux,empty:false},canaux[0][0])}</div>
   <div class="newcli" id="vNC" hidden><h4>Nouveau client</h4><div class="grid-form">${fld({k:'nc_nom',l:'Nom / raison sociale',req:1})}${fld({k:'nc_tel',l:'Téléphone',type:'tel'})}${fld({k:'nc_cat',l:'Catégorie',type:'select',o:opts.cats(),empty:false},'Boutique')}${fld({k:'nc_adr',l:'Adresse / quartier'})}</div><p class="muted small">La fiche client est créée en même temps que la vente ; vous pourrez la compléter plus tard dans Clients.</p></div>
-  <div class="scroll"><table class="tbl lines"><thead><tr><th>Format</th><th class="num">Stock au dépôt</th><th class="num">Prix / pack</th><th class="num">Nombre de packs pris</th><th class="num">Bonus offert</th><th class="num">Montant</th></tr></thead><tbody>${prods.map(p=>`<tr data-p="${p.id}"><td><b>${x(p.nom)}</b></td><td class="num" data-st>—</td><td class="num" data-pu>—</td><td class="num"><input class="qty" name="q_${p.id}" type="number" inputmode="numeric" min="0" step="1" aria-label="Packs ${x(p.nom)}"></td><td class="num up" data-bo>—</td><td class="num" data-mt>—</td></tr>`).join('')}</tbody></table></div>
+  <div class="scroll"><table class="tbl lines"><thead><tr><th>Format</th><th class="num">Stock au dépôt</th><th class="num">Prix / pack (FCFA)</th><th class="num">Nombre de packs pris</th><th class="num">Bonus offert</th><th class="num">Montant</th></tr></thead><tbody>${prods.map(p=>`<tr data-p="${p.id}"><td><b>${x(p.nom)}</b></td><td class="num" data-st>—</td><td class="num" data-pu>${can('prixVente')?`<input class="qty pu" name="p_${p.id}" type="number" inputmode="numeric" min="0" step="5" aria-label="Prix ${x(p.nom)}">`:'—'}</td><td class="num"><input class="qty" name="q_${p.id}" type="number" inputmode="numeric" min="0" step="1" aria-label="Packs ${x(p.nom)}"></td><td class="num up" data-bo>—</td><td class="num" data-mt>—</td></tr>`).join('')}</tbody></table></div>
   ${pk.length?`<details><summary>Emballages consignés remis (casiers, palettes)</summary><div class="grid-form">${pk.map(k=>fld({k:'k_'+k.id,l:`${k.nom} (${F(k.valeur)} l'unité)`,type:'number'})).join('')}</div></details>`:''}
   <div class="grid-form">${fld({k:'payMode',l:'Mode de paiement',type:'select',o:opts.pay()},'Espèces')}<label class="fld" id="vMontW"><span>Montant versé maintenant (FCFA)</span><input name="montant" type="number" inputmode="numeric" min="0" step="1" value="0"><small>0 si rien n'est payé aujourd'hui</small></label>${fld({k:'ref',l:'Référence du paiement (facultatif)'})}</div>
   <div class="live" id="vTot"></div>`,{wide:1,buttons:[{t:'Annuler',cls:'ghost'},{t:'Enregistrer la vente',cls:'primary',act:async w=>{const v=readForm(w);v.cond=w.querySelector('[name=cond]:checked').value;
-    const lines=prods.map(p=>({prod:p.id,qty:v['q_'+p.id]})).filter(l=>l.qty!==''&&l.qty!=='0');const consignes=pk.map(k=>({pkg:k.id,qty:v['k_'+k.id]})).filter(k=>k.qty);
+    const lines=prods.map(p=>({prod:p.id,qty:v['q_'+p.id],puSaisi:can('prixVente')?v['p_'+p.id]:undefined})).filter(l=>l.qty!==''&&l.qty!=='0');const consignes=pk.map(k=>({pkg:k.id,qty:v['k_'+k.id]})).filter(k=>k.qty);
     if(!v.client)fail('Choisissez le client ou « Nouveau client ».');
     if(v.client==='__new'){if(!v.nc_nom)fail('Saisissez le nom du nouveau client.');if(L('client').some(c=>c.nom.trim().toLowerCase()===v.nc_nom.toLowerCase()))fail('Un client porte déjà ce nom : choisissez-le dans la liste.');if(!lines.length)fail('Saisissez le nombre de packs pris.');const nc=await clientSave({nom:v.nc_nom,tel:v.nc_tel,cat:v.nc_cat,adresse:v.nc_adr,statut:'actif',cond:v.cond==='comptant'?'comptant':'crédit',delai:v.cond==='comptant'?0:cfg().delaiDefaut,com:ME.role==='com'?ME.id:''});v.client=nc.id;toast(`Client ${nc.code} créé`)}
     const r=await venteDirecte({client:v.client,depot:v.depot,lines,consignes,payMode:v.payMode,montant:v.cond==='comptant'?0:(+v.montant||0),ref:v.ref,cond:v.cond,canal:v.canal,date:v.date,com:ME.role==='com'?ME.id:undefined});
@@ -1782,9 +1785,10 @@ function venteModal(pre={}){
 function venteLive(w){
   const cond=w.querySelector('[name=cond]:checked').value;const cv=w.querySelector('#vCli').value;w.querySelector('#vNC').hidden=cv!=='__new';const c=cv==='__new'?{nom:w.querySelector('[name=nc_nom]').value||'nouveau client',cat:w.querySelector('[name=nc_cat]').value,delai:0,plafond:0,id:'__new'}:G('client',cv);const dep=w.querySelector('[name=depot]').value;const gr=grilleOf(c);
   w.querySelector('#vMontW').hidden=cond==='comptant';let tot=0,packs=0,bonus=0,err='';
-  for(const tr of $$('tr[data-p]',w)){const p=tr.dataset.p;const q=+(w.querySelector(`[name=q_${p}]`).value||0);const t=c?prixActif(p,gr,w.querySelector('[name=date]').value||today()):null;const s=dep?stock(p,dep).phys:0;const bo=t&&q?bonusPour(q):0;
+  if(w._cli!==cv){w._cli=cv;for(const tr of $$('tr[data-p]',w)){const p=tr.dataset.p;const inp=w.querySelector(`[name=p_${p}]`);if(!inp)continue;const tc=c?prixActif(p,gr,w.querySelector('[name=date]').value||today()):null;const lp=c&&c.id!=='__new'?dernierPrix(c.id,p):null;inp.value=lp||(tc?tc.prix:'');inp.title=lp?'Dernier prix pratiqué pour ce client':tc?'Prix du tarif':'Aucun tarif : saisissez le prix'}}
+  for(const tr of $$('tr[data-p]',w)){const p=tr.dataset.p;const q=+(w.querySelector(`[name=q_${p}]`).value||0);const pin=w.querySelector(`[name=p_${p}]`);const tc0=c?prixActif(p,gr,w.querySelector('[name=date]').value||today()):null;const t=pin?(pin.value!==''?{prix:+pin.value}:null):tc0;if(pin)pin.classList.toggle('mod',!!(tc0&&pin.value!==''&&+pin.value!==tc0.prix));const s=dep?stock(p,dep).phys:0;const bo=t&&q?bonusPour(q):0;
     tr.querySelector('[data-st]').textContent=dep?N(s):'—';tr.querySelector('[data-st]').classList.toggle('low',q+bo>s);tr.querySelector('[data-bo]').textContent=bo?'+'+N(bo):'—';
-    tr.querySelector('[data-pu]').textContent=t?F(t.prix):c?'pas de tarif':'—';const rq=q?remiseQte(p,q):0;const mt=t?Math.round(q*t.prix*(1-rq/100)):0;
+    if(!pin)tr.querySelector('[data-pu]').textContent=t?F(t.prix):c?'pas de tarif':'—';const rq=q?remiseQte(p,q):0;const mt=t?Math.round(q*t.prix*(1-rq/100)):0;
     tr.querySelector('[data-mt]').textContent=q?F(mt)+(rq?` (−${rq} %)`:''):'—';if(q&&!Number.isInteger(q))err='Packs entiers uniquement.';if(q+bo>s)err=`Stock insuffisant au dépôt pour ${pName(p)} (bonus compris).`;tot+=mt;packs+=q;bonus+=bo}
   const ttc=tot+Math.round(tot*(cfg().tva+(cfg().autreTaxe.taux||0))/100);const vers=+(w.querySelector('[name=montant]').value||0);
   w.querySelector('#vTot').innerHTML=!c?'Choisissez le client pour afficher ses prix.':`${err?`<b class="down">${x(err)}</b><br>`:''}${N(packs)} packs achetés${bonus?` · <b class="up">+ ${N(bonus)} pack${bonus>1?'s':''} offert${bonus>1?'s':''} (bonus)</b> · ${N(packs+bonus)} packs à remettre`:''} · <span class="big">Total ${F(ttc)}</span> · ${cond==='comptant'?`<b class="up">payé comptant : ${F(ttc)}</b>`:`versé : ${F(vers)} · <b class="down">reste à crédit : ${F(Math.max(0,ttc-vers))}</b> · échéance ${dfr(addDays(w.querySelector('[name=date]').value||today(),c.delai||cfg().delaiDefaut))}`}<br><small class="muted">Client ${x(c.nom)} · tarif ${x(GRILLES[gr])}${c.id!=='__new'?' · solde actuel '+F(clientSolde(c.id).solde):' · nouveau client'}${c.plafond?' · plafond '+F(c.plafond):''}</small>`;
