@@ -1,5 +1,5 @@
 /* Bénie — service worker : le logiciel s'ouvre même sans réseau */
-const V='benie-20261206200743';
+const V='benie-20261210095426';
 const LIBS=['https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.js','https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js','https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js','https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.2/dist/jspdf.plugin.autotable.min.js'];
 self.addEventListener('install',e=>{e.waitUntil(caches.open(V).then(c=>Promise.all([c.add('./'),c.add('manifest.webmanifest'),c.add('icon-192.png'),...LIBS.map(u=>c.add(new Request(u,{mode:'cors'})).catch(()=>{}))])).then(()=>self.skipWaiting()))});
 self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(ks=>Promise.all(ks.filter(k=>k!==V&&k.startsWith('benie-')).map(k=>caches.delete(k)))).then(()=>self.clients.claim()))});
