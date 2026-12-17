@@ -414,6 +414,12 @@ const CIRCUITS={usine:'la société Bénie (servi par l\'usine)',dc:'la Directio
 const depotUsine=()=>{const pa=cfg().prodAuto;return G('depot',pa.depot)||L('depot',d=>d.type==='principal'&&d.actif!==false)[0]};
 const clientDepotLie=()=>L('client',c=>c.depotLie&&c.statut!=='bloqué');
 function circuitDuDepot(depId){const u=depotUsine();if(u&&depId===u.id)return'usine';if(L('client',c=>c.depotLie===depId).length)return'dc';return null}
+/* Dépôts où l'utilisateur peut saisir ventes et commandes : le comptable ne saisit que pour l'usine, le responsable commercial que pour la Direction commerciale */
+function depotsSaisie(){const tous=L('depot',d=>d.actif!==false);if(!ME)return tous;
+  if(ME.role==='compta')return tous.filter(d=>circuitDuDepot(d.id)==='usine');
+  if(ME.role==='rc')return tous.filter(d=>circuitDuDepot(d.id)==='dc');
+  return tous}
+function depotSaisieOk(id){return depotsSaisie().some(d=>d.id===id)}
 function circuitVente(o){const c=G('client',o.client)||{};if(c.depotLie)return'usine-dc';const dc=circuitDuDepot(o.depot);return dc==='dc'?'dc-clients':'usine-clients'}
 const CIRC_LAB={'usine-dc':'Usine → Direction commerciale','usine-clients':'Usine → clients directs','dc-clients':'Direction commerciale → clients'};
 /* ===================== PRODUCTION JOURNALIÈRE AUTOMATIQUE ===================== */
@@ -596,6 +602,7 @@ async function commandeCreer({client,canal,depot,lines,consignes,payMode,cond,de
   if(ME.role==='dist'&&client!==ME.client)fail('Un distributeur ne peut commander que pour son propre compte.');
   if(!scopeOk(client))fail('Ce client est hors de votre périmètre.');
   if(!G('depot',depot))fail('Dépôt d\'approvisionnement obligatoire.');
+  if(!depotSaisieOk(depot))fail('Votre profil ne permet pas de saisir pour ce dépôt.');
   date=date||today();const ls=buildLines(c,lines,date);
   if(ls.some(l=>l.remX>0)&&!can('remiseExcep')&&ME.role!=='com'&&ME.role!=='cz')fail('Remise exceptionnelle non autorisée.');
   const cs=(consignes||[]).filter(k=>k.qty!==''&&k.qty!=null&&+k.qty!==0).map(k=>{if(!isPosInt(k.qty))fail('Consignes : quantités entières.');const pk=G('pkg',k.pkg);return{pkg:k.pkg,qty:+k.qty,val:pk?pk.valeur||0:0}});
@@ -1135,6 +1142,7 @@ const tabs=(key,items)=>{const cur=ST[key]||items[0][0];return`<div class="tabs 
 const tabOf=(key,def)=>ST[key]||def;
 const opts={
   depots:()=>L('depot',d=>d.actif!==false).map(d=>[d.id,d.nom]),
+  depotsSaisie:()=>depotsSaisie().map(d=>[d.id,d.nom]),
   prods:()=>prodsActifs().map(p=>[p.id,p.nom]),
   clients:()=>scopeClients().filter(c=>c.statut!=='bloqué').sort((a,b)=>a.nom.localeCompare(b.nom)).map(c=>[c.id,`${c.nom} (${c.code})`]),
   coms:()=>L('appuser',u=>u.role==='com'||u.role==='cz').map(u=>[u.id,u.nom]),
@@ -1390,7 +1398,7 @@ function orderForm({canal,client,forDist}={}){
   return`<div class="grid-form">
    ${forDist?`<input type="hidden" name="client" value="${x(ME.client)}"><div class="fld"><span>Client</span><b>${x(cName(ME.client))}</b></div>`:fld({k:'client',l:'Client',type:'select',o:opts.clients(),req:1},client)}
    ${fld({k:'canal',l:'Canal de vente',type:'select',o:canaux,empty:false},canal||canaux[0][0])}
-   ${fld({k:'depot',l:'Dépôt d\'approvisionnement',type:'select',o:opts.depots(),req:1},L('depot').find(d=>d.type==='principal')?.id)}
+   ${fld({k:'depot',l:'Dépôt d\'approvisionnement',type:'select',o:opts.depotsSaisie(),req:1},(depotsSaisie().find(d=>d.type==='principal')||depotsSaisie()[0]||{}).id)}
    ${fld({k:'payMode',l:'Mode de paiement',type:'select',o:opts.pay()})}
    ${fld({k:'cond',l:'Conditions de règlement',type:'select',o:[['comptant','Au comptant'],['crédit','À crédit'],['partiel','Paiement partiel']],empty:false})}
    ${fld({k:'delai',l:'Délai (jours)',type:'number',hint:'Pour le crédit / paiement partiel'})}
@@ -1979,7 +1987,7 @@ function venteModal(pre={}){
   const canaux=ME.role==='dist'?[['distributeur',CANAUX.distributeur]]:ME.role==='com'||ME.role==='cz'?[['terrain',CANAUX.terrain]]:Object.entries(CANAUX);
   const pk=consOn()?L('pkg',k=>k.actif!==false):[];const depDef=pre.depot||(ME.depot)||(depotUsine()||{}).id;
   const m=modal('Saisir une vente',`<div class="seg" role="radiogroup" aria-label="Type de vente"><label><input type="radio" name="cond" value="comptant" checked><span>Au comptant<small>payée maintenant</small></span></label><label><input type="radio" name="cond" value="crédit"><span>À crédit<small>payée plus tard</small></span></label></div>
-  <div class="grid-form">${fld({k:'date',l:'Date de la vente',type:'date',req:1},today())}${fld({k:'depot',l:'Point de vente (stock)',type:'select',o:opts.depots(),req:1,empty:false},depDef)}<label class="fld"><span>Client <b class="req">*</b></span><select name="client" id="vCli"><option value="">— choisir —</option>${can('clientsEdit')?'<option value="__new">+ Nouveau client (saisir ci-dessous)</option>':''}${opts.clients().map(([k,l])=>`<option value="${x(k)}"${k===pre.client?' selected':''}>${x(l)}</option>`).join('')}</select></label>${fld({k:'canal',l:'Canal',type:'select',o:canaux,empty:false},canaux[0][0])}</div>
+  <div class="grid-form">${fld({k:'date',l:'Date de la vente',type:'date',req:1},today())}${fld({k:'depot',l:'Point de vente (stock)',type:'select',o:opts.depotsSaisie(),req:1,empty:false},depotSaisieOk(depDef)?depDef:(depotsSaisie()[0]||{}).id)}<label class="fld"><span>Client <b class="req">*</b></span><select name="client" id="vCli"><option value="">— choisir —</option>${can('clientsEdit')?'<option value="__new">+ Nouveau client (saisir ci-dessous)</option>':''}${opts.clients().map(([k,l])=>`<option value="${x(k)}"${k===pre.client?' selected':''}>${x(l)}</option>`).join('')}</select></label>${fld({k:'canal',l:'Canal',type:'select',o:canaux,empty:false},canaux[0][0])}</div>
   <p class="muted small" id="vCirc"></p><div class="newcli" id="vNC" hidden><h4>Nouveau client</h4><div class="grid-form">${fld({k:'nc_nom',l:'Nom du client',req:1})}${fld({k:'nc_adr',l:'Localisation (quartier, repère)',req:1})}${fld({k:'nc_tel',l:'Contact (téléphone)',type:'tel',req:1})}${fld({k:'nc_cat',l:'Catégorie',type:'select',o:opts.cats(),empty:false},'Boutique')}</div><p class="muted small">La fiche client est créée en même temps que la vente ; vous pourrez la compléter plus tard dans Clients.</p></div>
   <div class="scroll"><table class="tbl lines"><thead><tr><th>Format</th><th class="num">Stock au dépôt</th><th class="num">Prix / pack (FCFA)</th><th class="num">Nombre de packs pris</th><th class="num">Bonus offert</th><th class="num">Montant</th></tr></thead><tbody>${prods.map(p=>`<tr data-p="${p.id}"><td><b>${x(p.nom)}</b></td><td class="num" data-st>—</td><td class="num" data-pu>${can('prixVente')?`<input class="qty pu" name="p_${p.id}" type="number" inputmode="numeric" min="0" step="5" aria-label="Prix ${x(p.nom)}"><small class="muted hint" data-hint></small>`:'—'}</td><td class="num"><input class="qty" name="q_${p.id}" type="number" inputmode="numeric" min="0" step="1" aria-label="Packs ${x(p.nom)}"></td><td class="num up" data-bo>—</td><td class="num" data-mt>—</td></tr>`).join('')}</tbody></table></div>
   ${pk.length?`<details><summary>Emballages consignés remis (casiers, palettes)</summary><div class="grid-form">${pk.map(k=>fld({k:'k_'+k.id,l:`${k.nom} (${F(k.valeur)} l'unité)`,type:'number'})).join('')}</div></details>`:''}
