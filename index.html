@@ -313,9 +313,9 @@ const PERM_DEF={
   produits:['Consulter les produits','admin dg dc rc cz com rd mag rl compta caisse gc'],
   produitsEdit:['Modifier produits et conditionnements','admin dg rc'],
   clients:['Consulter les clients','admin dg dc rc cz com compta caisse gc'],
-  clientsEdit:['Créer / modifier des clients','admin dc rc cz com'],
+  clientsEdit:['Créer / modifier des clients','admin dc rc cz com compta'],
   commandes:['Consulter les commandes','admin dg dc rc cz com rd mag rl compta caisse'],
-  commandeCreer:['Saisir des commandes','admin dc rc cz com caisse rd'],
+  commandeCreer:['Saisir des commandes','admin dc rc cz com caisse rd compta'],
   commandeValider:['Valider / refuser les ventes et commandes (DG)','admin dg'],
   remiseExcep:['Accorder une remise exceptionnelle','admin dg dc rc'],
   depassementCredit:['Autoriser un dépassement de plafond','admin dg dc'],
@@ -323,10 +323,10 @@ const PERM_DEF={
   tarifs:['Consulter les tarifs','admin dg dc rc cz com compta caisse'],
   tarifProposer:['Proposer un tarif / une remise','admin dc rc'],
   tarifValider:['Valider un tarif / une remise','admin dg dc'],
-  stocks:['Consulter les stocks','admin dg dc rc rd mag rl'],
+  stocks:['Consulter les stocks','admin dg dc rc rd mag rl compta'],
   stockMvt:['Réceptions, sorties, pertes, inventaires','admin rd mag rc'],
-  transfert:['Transferts inter-dépôts','admin rd mag rl rc'],
-  logistique:['Consulter la logistique','admin dg dc rl rd mag rc'],
+  transfert:['Transferts inter-dépôts','admin rd mag rl rc compta'],
+  logistique:['Consulter la logistique','admin dg dc rl rd mag rc compta'],
   livraisonGerer:['Planifier les livraisons','admin rl rd rc'],
   flotte:['Gérer les véhicules : carburant, vidanges et entretiens','admin dg rc rl rd'],
   livraisonConfirmer:['Confirmer les quantités livrées','admin rl rd ch rc'],
@@ -414,9 +414,8 @@ const CIRCUITS={usine:'la société Bénie (servi par l\'usine)',dc:'la Directio
 const depotUsine=()=>{const pa=cfg().prodAuto;return G('depot',pa.depot)||L('depot',d=>d.type==='principal'&&d.actif!==false)[0]};
 const clientDepotLie=()=>L('client',c=>c.depotLie&&c.statut!=='bloqué');
 function circuitDuDepot(depId){const u=depotUsine();if(u&&depId===u.id)return'usine';if(L('client',c=>c.depotLie===depId).length)return'dc';return null}
-/* Dépôts où l'utilisateur peut saisir ventes et commandes : le comptable ne saisit que pour l'usine, le responsable commercial que pour la Direction commerciale */
+/* Dépôts où l'utilisateur peut saisir ventes et commandes : le comptable saisit pour tous les dépôts (usine et Direction commerciale), le responsable commercial que pour la Direction commerciale */
 function depotsSaisie(){const tous=L('depot',d=>d.actif!==false);if(!ME)return tous;
-  if(ME.role==='compta')return tous.filter(d=>circuitDuDepot(d.id)==='usine');
   if(ME.role==='rc')return tous.filter(d=>circuitDuDepot(d.id)==='dc');
   return tous}
 function depotSaisieOk(id){return depotsSaisie().some(d=>d.id===id)}
