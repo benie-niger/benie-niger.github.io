@@ -316,7 +316,7 @@ const PERM_DEF={
   clientsEdit:['Créer / modifier des clients','admin dc rc cz com compta'],
   commandes:['Consulter les commandes','admin dg dc rc cz com rd mag rl compta caisse'],
   commandeCreer:['Saisir des commandes','admin dc rc cz com caisse rd compta'],
-  commandeValider:['Valider / refuser les ventes et commandes (DG)','admin dg'],
+  commandeValider:['Traiter les commandes bloquées (valider / refuser)','admin dg'],
   remiseExcep:['Accorder une remise exceptionnelle','admin dg dc rc'],
   depassementCredit:['Autoriser un dépassement de plafond','admin dg dc'],
   prixVente:['Saisir / ajuster le prix au moment de la vente','admin dg dc rc cz com'],
@@ -617,7 +617,7 @@ async function commandeCreer({client,canal,depot,lines,consignes,payMode,cond,de
 /* Plus aucune validation du DG : toute commande ou vente est validée automatiquement (les contrôles de stock et de plafond de crédit restent actifs) */
 function besoinDG(o){return false}
 async function autoValider(id){const o=G('order',id);if(!o||o.statut!=='en attente'||besoinDG(o))return null;
-  try{return await commandeStatut(id,'validée',{auto:true})}catch(e){const y=clean(G('order',id));y.hist.push({ts:nowIso(),par:'Système',a:'en attente',note:'Validation automatique impossible : '+(e.message||e)+' — à traiter par le DG'});y.forceDG=true;await put('order',y);return null}}
+  try{return await commandeStatut(id,'validée',{auto:true})}catch(e){const y=clean(G('order',id));y.hist.push({ts:nowIso(),par:'Système',a:'en attente',note:'Validation automatique impossible : '+(e.message||e)+' — à traiter manuellement'});y.forceDG=true;await put('order',y);return null}}
 async function commandeStatut(id,to,{note,force,auto}={}){
   const o=clean(G('order',id));if(!o)fail('Commande introuvable.');const from=o.statut;
   const T={'en attente':['brouillon'],'validée':['en attente'],'refusée':['en attente'],'préparée':['validée'],'annulée':['brouillon','en attente','validée','préparée']};
@@ -694,9 +694,9 @@ async function venteDirecte({client,depot,lines,consignes,payMode,montant,ref,co
   for(const l of lines){const q=+l.qty||0;if(!q)continue;const need=q+bonusPour(q);const s=depot?stock(l.prod,depot).phys:0;if(!cfg().allowNeg&&s<need)fail(`Stock insuffisant au ${dName(depot)} : ${pName(l.prod)} (${N(s)} packs en stock pour ${N(need)} à remettre, bonus compris).`)}
   let o=await commandeCreer({client,canal:canal||'direct',depot,lines,consignes,payMode,cond:cond==='comptant'?'comptant':'crédit',date,com,noAuto:true});
   const t=totals(o);if(montant>t.ttc)fail(`Montant versé supérieur au total de la vente (${F(t.ttc)}).`);
-  o=clean(G('order',o.id));o.vente={cond,montant:cond==='comptant'?t.ttc:montant,payMode,ref:ref||'',date};o.hist.push({ts:nowIso(),par:meName(),a:'en attente',note:'Vente saisie ('+(cond==='comptant'?'comptant':'crédit')+')'+(besoinDG(o)?' — en attente de validation du DG':'')});
+  o=clean(G('order',o.id));o.vente={cond,montant:cond==='comptant'?t.ttc:montant,payMode,ref:ref||'',date};o.hist.push({ts:nowIso(),par:meName(),a:'en attente',note:'Vente saisie ('+(cond==='comptant'?'comptant':'crédit')+')'+''});
   if(o._hl||!online()){o.soumettre=true;o.hist[o.hist.length-1].note='Vente saisie hors connexion ('+(cond==='comptant'?'comptant':'crédit')+') — envoyée au serveur au retour du réseau';await put('order',o);return{order:G('order',o.id),horsLigne:true}}
-  await put('order',o);await audit('Vente saisie (à valider par le DG)',`${o.num} — ${cName(client)} — ${F(t.ttc)}`,o.id);
+  await put('order',o);await audit('Vente saisie',`${o.num} — ${cName(client)} — ${F(t.ttc)}`,o.id);
   if(can('commandeValider')&&ME.role==='dg')return await commandeStatut(o.id,'validée');
   if(!besoinDG(G('order',o.id))){const r=await autoValider(o.id);if(r)return r}
   return{order:G('order',o.id),attente:true};
@@ -1037,7 +1037,7 @@ function notifications(){
   const n=[];const c=cfg().notifs;if(!ME)return n;
   if(c.stock&&can('stocks'))for(const p of prodsActifs())for(const d of L('depot',d=>d.actif!==false)){const s=stock(p.id,d.id);if(p.seuil&&s.dispo<p.seuil)n.push({t:'Rupture',m:`${p.nom} au ${d.nom} : ${N(s.dispo)} packs disponibles (seuil ${N(p.seuil)})`,go:'stocks',lvl:s.dispo<=0?'crit':'warn'})}
   if(c.echues&&can('facturation')){const e=L('invoice',f=>f.statut!=='annulée'&&invEtat(f).echu);if(e.length)n.push({t:'Factures échues',m:`${e.length} facture(s) échue(s) — ${F(sum(e,f=>invEtat(f).reste))} à recouvrer`,go:'facturation',lvl:'crit'})}
-  if(c.aValider&&can('commandeValider')){const a=L('order',o=>o.statut==='en attente'&&scopeOk(o.client));if(a.length)n.push({t:'Validations DG',m:`${a.length} vente(s) / commande(s) à valider`,go:'validations',lvl:'warn'})}
+  if(c.aValider&&can('commandeValider')){const a=L('order',o=>o.statut==='en attente'&&scopeOk(o.client));if(a.length)n.push({t:'Commandes à traiter',m:`${a.length} vente(s) / commande(s) en attente`,go:'validations',lvl:'warn'})}
   if(c.conflits&&can('commandeValider')){const a=L('order',o=>o.statut==='en attente'&&o.conflits&&o.conflits.length);if(a.length)n.push({t:'Conflits de synchronisation',m:`${a.length} commande(s) saisie(s) hors connexion à revoir`,go:'commandes',lvl:'warn'})}
   if(c.tarifs&&can('tarifValider')){const a=L('tarif',t=>t.statut==='proposé').length+L('remq',t=>t.statut==='proposé').length;if(a)n.push({t:'Tarifs à valider',m:`${a} proposition(s) en attente`,go:'tarifs',lvl:'info'})}
   if(c.transferts&&can('transfert')){const a=L('transf',t=>t.statut==='expédié'||t.statut==='à expédier');if(a.length)n.push({t:'Transferts',m:`${a.length} transfert(s) à expédier ou réceptionner`,go:'stocks',lvl:'info'})}
@@ -1067,7 +1067,7 @@ Object.assign(IC,{coin:'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM15 9.5c-.5-1-1
 const ico=(n,s=18)=>`<svg class="ic i-${n}" width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${IC[n]||''}"/></svg>`;
 const PAGES=[
  {id:'tableau',t:'Tableau de bord',ic:'dash',p:'dash',g:'Pilotage'},
- {id:'validations',t:'Validations DG',ic:'shield',p:'commandeValider',g:'Pilotage'},
+ {id:'validations',t:'Commandes à traiter',ic:'shield',p:'commandeValider',g:'Pilotage'},
  {id:'saisie',t:'Saisie des opérations',ic:'plus',p:'__saisie',g:'Pilotage'},
  {id:'suividc',t:'Direction commerciale',ic:'target',p:'suiviDC',g:'Pilotage'},
  {id:'commandes',t:'Commandes & ventes',ic:'cart',p:'commandes',g:'Commercial'},
@@ -1374,7 +1374,7 @@ function openOrder(id){
   modal(`Commande ${o.num}`,`<div class="meta">${badge(st)}<span>${dfr(o.date)}</span><span>${x(CANAUX[o.canal])}</span><span>Dépôt : ${x(dName(o.depot))}</span>${o.com?`<span>Commercial : ${x(uName(o.com))}</span>`:''}</div>
    <div class="two"><div><h4>Client</h4><p><b>${x(c.nom)}</b> · ${x(c.code)}<br>${x(c.cat)} · ${x(c.zone)}<br>${x(c.tel)}</p></div><div><h4>Paiement</h4><p>${x(o.payMode||'—')} · ${x(o.cond)}${o.cond!=='comptant'?` à ${o.delai} jours`:''}${c.plafond?`<br>Plafond : ${F(c.plafond)} · solde actuel : ${F(clientSolde(c.id).solde)}`:''}</p></div></div>
    ${o.conflits&&o.conflits.length?`<div class="note warn"><b>Conflits détectés à la synchronisation :</b> ${x(o.conflits.join(' ; '))}</div>`:''}
-   ${st==='en attente'?`<div class="note warn">${o.vente?'Vente':'Commande'} en attente de validation du DG.</div>`:''}${o.besoinVal&&st==='en attente'?`<div class="note warn">Remise exceptionnelle : validation par un responsable habilité requise.</div>`:''}
+   ${st==='en attente'?`<div class="note warn">${o.vente?'Vente':'Commande'} en attente de traitement (stock ou plafond de crédit à vérifier).</div>`:''}${o.besoinVal&&st==='en attente'?`<div class="note warn">Remise exceptionnelle : validation par un responsable habilité requise.</div>`:''}
    ${o.hlTs||o.hl?`<div class="note">Saisie hors connexion le ${dtfr(o.hl&&o.hl.cree||o.hlTs)}${o.hl&&o.hl.synchro?` · synchronisée le ${dtfr(o.hl.synchro)}`:' · en attente de synchronisation'}</div>`:''}
    ${orderLinesHtml(o)}
    ${o.note?`<p><b>Note :</b> ${x(o.note)}</p>`:''}
@@ -1423,7 +1423,7 @@ function liveOrder(w){
 }
 ACT.newOrder=(d)=>newOrderModal({client:d.client});
 function newOrderModal({client,canal,forDist}={}){
-  const w=modal('Nouvelle commande',orderForm({client,canal,forDist}),{wide:1,buttons:[{t:'Annuler',cls:'ghost'},{t:'Enregistrer en brouillon',act:async w=>{const v=readOrder(w);const o=await commandeCreer({...v,brouillon:true});toast(`Brouillon ${o.num} enregistré`)}},{t:online()?'Soumettre la commande':'Enregistrer hors connexion',cls:'primary',act:async w=>{const v=readOrder(w);const o=await commandeCreer(v);toast(o._hl?`Commande ${o.num} enregistrée hors connexion`:o.statut==='validée'?`Commande ${o.num} enregistrée et validée (hors usine : pas de validation DG)`:`Commande ${o.num} envoyée au DG pour validation`)}}],
+  const w=modal('Nouvelle commande',orderForm({client,canal,forDist}),{wide:1,buttons:[{t:'Annuler',cls:'ghost'},{t:'Enregistrer en brouillon',act:async w=>{const v=readOrder(w);const o=await commandeCreer({...v,brouillon:true});toast(`Brouillon ${o.num} enregistré`)}},{t:online()?'Soumettre la commande':'Enregistrer hors connexion',cls:'primary',act:async w=>{const v=readOrder(w);const o=await commandeCreer(v);toast(o._hl?`Commande ${o.num} enregistrée hors connexion`:o.statut==='validée'?`Commande ${o.num} enregistrée et validée (sans validation)`:`Commande ${o.num} enregistrée`)}}],
     onOpen:w=>{w.addEventListener('input',()=>liveOrder(w));w.addEventListener('change',()=>liveOrder(w));liveOrder(w)}});
 }
 ACT.venteDirecte=()=>{
@@ -2012,17 +2012,17 @@ function venteLive(w){
   const ttc=tot+Math.round(tot*(cfg().tva+(cfg().autreTaxe.taux||0))/100);
   w.querySelector('#vTot').innerHTML=!c?'Choisissez le client pour afficher ses prix.':`${err?`<b class="down">${x(err)}</b><br>`:''}${N(packs)} packs achetés${bonus?` · <b class="up">+ ${N(bonus)} pack${bonus>1?'s':''} offert${bonus>1?'s':''} (bonus)</b> · ${N(packs+bonus)} packs à remettre`:''} · <span class="big">Total ${F(ttc)}</span> · ${cond==='comptant'?`<b>au comptant</b> : à encaisser par la comptabilité`:`<b class="down">à crédit</b> · échéance ${dfr(addDays(w.querySelector('[name=date]').value||today(),c.delai||cfg().delaiDefaut))}`}<br><small class="muted">Client ${x(c.nom)} · tarif ${x(GRILLES[gr])}${c.id!=='__new'?' · solde actuel '+F(clientSolde(c.id).solde):' · nouveau client'}</small>`;
 }
-function venteResult(r){if(r.horsLigne){const o=r.order,t=totals(o);setTimeout(()=>modal('Vente enregistrée hors connexion',`<p><b>${x(cName(o.client))}</b> — ${N(t.packs)} packs${t.bonus?` + <b class="up">${N(t.bonus)} offerts (bonus)</b>`:''} — <b>${F(t.ttc)}</b> · ${o.vente.cond==='comptant'?'au comptant':'à crédit'}</p><p>Pas de réseau : la vente <b>${x(o.num)}</b> est gardée sur cet appareil. Elle sera <b>envoyée automatiquement</b> dès le retour de la connexion${besoinDG(o)?', puis transmise au DG pour validation':''}.</p><p class="muted small">Ne vous déconnectez pas avant l'envoi. Vous la retrouvez dans « Mes ventes » sur le tableau de bord.</p>`,{buttons:[{t:'Fermer',cls:'ghost'},{t:'Nouvelle vente',cls:'primary',act:()=>{venteModal({depot:o.depot})}}]}),60);return}
-  if(r.attente){const o=r.order,t=totals(o);setTimeout(()=>modal('Vente transmise au DG',`<p><b>${x(cName(o.client))}</b> — ${N(t.packs)} packs${t.bonus?` + <b class="up">${N(t.bonus)} offerts (bonus)</b>`:''} — <b>${F(t.ttc)}</b> · ${o.vente.cond==='comptant'?'au comptant':'à crédit'}</p><p>Vente <b>${x(o.num)}</b> enregistrée et <b>en attente de validation du DG</b>. Le stock et la facture seront enregistrés dès sa validation. Vous pouvez la suivre dans votre tableau de bord (« Mes ventes »).</p>`,{buttons:[{t:'Fermer',cls:'ghost'},{t:'Bon de commande PDF',act:()=>{pdfOrder(o);return false}},{t:'Nouvelle vente',cls:'primary',act:()=>{venteModal({depot:o.depot})}}]}),60);return}
+function venteResult(r){if(r.horsLigne){const o=r.order,t=totals(o);setTimeout(()=>modal('Vente enregistrée hors connexion',`<p><b>${x(cName(o.client))}</b> — ${N(t.packs)} packs${t.bonus?` + <b class="up">${N(t.bonus)} offerts (bonus)</b>`:''} — <b>${F(t.ttc)}</b> · ${o.vente.cond==='comptant'?'au comptant':'à crédit'}</p><p>Pas de réseau : la vente <b>${x(o.num)}</b> est gardée sur cet appareil. Elle sera <b>envoyée automatiquement</b> dès le retour de la connexion.</p><p class="muted small">Ne vous déconnectez pas avant l'envoi. Vous la retrouvez dans « Mes ventes » sur le tableau de bord.</p>`,{buttons:[{t:'Fermer',cls:'ghost'},{t:'Nouvelle vente',cls:'primary',act:()=>{venteModal({depot:o.depot})}}]}),60);return}
+  if(r.attente){const o=r.order,t=totals(o);setTimeout(()=>modal('Vente enregistrée',`<p><b>${x(cName(o.client))}</b> — ${N(t.packs)} packs${t.bonus?` + <b class="up">${N(t.bonus)} offerts (bonus)</b>`:''} — <b>${F(t.ttc)}</b> · ${o.vente.cond==='comptant'?'au comptant':'à crédit'}</p><p>Vente <b>${x(o.num)}</b> enregistrée et <b>en attente de traitement</b> (stock ou plafond de crédit à vérifier). Vous pouvez la suivre dans votre tableau de bord (« Mes ventes »).</p>`,{buttons:[{t:'Fermer',cls:'ghost'},{t:'Bon de commande PDF',act:()=>{pdfOrder(o);return false}},{t:'Nouvelle vente',cls:'primary',act:()=>{venteModal({depot:o.depot})}}]}),60);return}
   const f=r.facture,e=invEtat(f);setTimeout(()=>modal('Vente enregistrée',`<p><b>${x(cName(f.client))}</b> — ${N(sum(f.lines,l=>l.qty))} packs${sum(f.lines,l=>l.bonus||0)?` + <b class="up">${N(sum(f.lines,l=>l.bonus||0))} offerts (bonus)</b>`:''} — <b>${F(f.ttc)}</b></p><p>Facture <b>${x(f.num)}</b> · dépôt ${x(dName(f.depot))} · ${e.reste?`à encaisser : <b>${F(e.reste)}</b> — l'encaissement est enregistré par la comptabilité`:'<b class="up">payée</b>'}</p><p class="muted small">Le stock du dépôt, le compte du client et le tableau de bord sont mis à jour.</p>`,{buttons:[{t:'Fermer',cls:'ghost'},{t:'Facture PDF',act:()=>{pdfInvoice(f);return false}},...(r.pay?[{t:'Reçu PDF',act:()=>{pdfRecu(r.pay);return false}}]:[]),{t:'Nouvelle vente',cls:'primary',act:()=>{venteModal({depot:f.depot})}}]}),60)}
 ACT.venteDirecte=()=>venteModal();
 ACT.saisirVente=()=>venteModal();
 
-/* ----- Validations du DG ----- */
+/* ----- Commandes à traiter ----- */
 function aValider(){return L('order',o=>o.statut==='en attente'&&!o._hl).sort((a,b)=>a.date.localeCompare(b.date)||a.num.localeCompare(b.num))}
 RENDER.validations=()=>{const os=aValider();const tot=sum(os,o=>totals(o).ttc);
   const recent=L('order',o=>o.hist.some(h=>(h.a==='validée'||h.a==='refusée')&&h.de==='en attente')).map(o=>({o,h:o.hist.filter(h=>h.de==='en attente'&&(h.a==='validée'||h.a==='refusée')).at(-1)})).sort((a,b)=>b.h.ts.localeCompare(a.h.ts)).slice(0,15);
-  return`<section class="head"><div><h1>Validations du DG</h1><p class="muted">Les ventes et commandes qui sortent de l'usine (vers la Direction commerciale ou vers les clients servis directement par l'usine) attendent votre validation. Les autres passent sans validation. Une vente validée sort du stock et donne lieu à sa facture et à son encaissement ; une vente refusée n'a aucun effet.</p></div>${os.length>1?`<div class="actions">${btn(`Tout valider (${os.length})`,'valAll',{cls:'primary'})}</div>`:''}</section>
+  return`<section class="head"><div><h1>Commandes à traiter</h1><p class="muted">Les ventes et commandes sont validées automatiquement. Seules restent ici celles que le contrôle du stock ou du plafond de crédit a bloquées, ou saisies avant ce changement : vous pouvez les valider ou les refuser. Une vente validée sort du stock et donne lieu à sa facture ; une vente refusée n'a aucun effet.</p></div>${os.length>1?`<div class="actions">${btn(`Tout valider (${os.length})`,'valAll',{cls:'primary'})}</div>`:''}</section>
   <div class="kpis">${kpi('À valider',N(os.length),os.length?'la plus ancienne du '+dfr(os[0].date):'aucune en attente')}${kpi('Montant en attente',F(tot))}${kpi('Ventes à crédit en attente',N(os.filter(o=>o.cond!=='comptant').length))}</div>
   ${os.length?`<div class="vlist">${os.map(o=>{const t=totals(o),c=G('client',o.client)||{};const mod=o.lines.filter(l=>l.prixSaisi);const sol=clientSolde(o.client).solde;
    return`<div class="card vcard"><div class="row"><div><b>${x(o.num)}</b> · ${dfr(o.date)} · ${o.vente?`<span class="bdg ${o.vente.cond==='comptant'?'green':'amber'}">Vente ${o.vente.cond==='comptant'?'au comptant':'à crédit'}</span>`:'<span class="bdg blue">Commande à livrer</span>'} <span class="bdg navy">${x(CIRC_LAB[circuitVente(o)])}</span></div><div class="big">${F(t.ttc)}</div></div>
@@ -2069,7 +2069,7 @@ function rapportPeriodique(kind,ref){
     S.push({t:'Ventes par format',head:HF,rows:parFormat(c.ls)});
     S.push({t:'Encaissements du jour',head:['Reçu','Client','Mode','Montant'],rows:c.ps.map(q=>[q.num||'',cName(q.client),q.type==='remboursement'?'Remboursement':q.mode,q.type==='remboursement'?-q.montant:q.montant])});
     S.push({t:'Mouvements de stock du jour',head:HS,rows:stockFin(B.a,B.b)});
-    const att=L('order',o=>o.statut==='en attente');S.push({t:'En attente de validation du DG',head:['N°','Date','Client','Dépôt','Packs','Montant TTC'],rows:att.map(o=>[o.num,dfr(o.date),cName(o.client),dName(o.depot),totals(o).packs,totals(o).ttc])});
+    const att=L('order',o=>o.statut==='en attente');S.push({t:'Commandes en attente',head:['N°','Date','Client','Dépôt','Packs','Montant TTC'],rows:att.map(o=>[o.num,dfr(o.date),cName(o.client),dName(o.depot),totals(o).packs,totals(o).ttc])});
   }
   if(kind==='semaine'){
     const jours=[...Array(7)].map((_,i)=>dPlus(B.a,i));
@@ -2278,8 +2278,8 @@ DOC_PERM.arr='tresorerie';DOC_ESSENTIELS.splice(4,0,'arr');
 /* ===================== « MES VENTES » sur le tableau de bord ===================== */
 function mesVentesHtml(){if(!ME)return'';const mine=L('order',o=>o.creePar===ME.id).sort((a,b)=>(b.date+b.num).localeCompare(a.date+a.num));if(!mine.length&&(!can('commandeCreer')||['dg','admin'].includes(ME.role)))return'';
   const m0=today().slice(0,7);const mm=mine.filter(o=>o.date.startsWith(m0));const att=mine.filter(o=>o.statut==='en attente'||o._hl);const ok=mm.filter(o=>!['en attente','refusée','annulée','brouillon'].includes(o.statut));const ko=mm.filter(o=>o.statut==='refusée');
-  const lab=o=>o._hl?'<span class="bdg amber">hors connexion — envoi au retour du réseau</span>':o.statut==='en attente'?'<span class="bdg amber">en attente du DG</span>':o.statut==='refusée'?'<span class="bdg red">refusée</span>':o.statut==='brouillon'?'<span class="bdg">brouillon</span>':'<span class="bdg green">validée</span>';
-  return`<div class="card mesventes"><h2>Mes ventes</h2><div class="kpis small">${kpi('En attente du DG',N(att.length),F(sum(att,o=>totals(o).ttc)),att.length?'alert':'')}${kpi('Validées ce mois',N(ok.length),N(sum(ok,o=>totals(o).packs))+' packs · '+F(sum(ok,o=>totals(o).ttc)))}${kpi('Bonus accordés ce mois',N(sum(ok,o=>totals(o).bonus||0))+' pack(s)')}${kpi('Refusées ce mois',N(ko.length))}</div>
+  const lab=o=>o._hl?'<span class="bdg amber">hors connexion — envoi au retour du réseau</span>':o.statut==='en attente'?'<span class="bdg amber">en attente</span>':o.statut==='refusée'?'<span class="bdg red">refusée</span>':o.statut==='brouillon'?'<span class="bdg">brouillon</span>':'<span class="bdg green">validée</span>';
+  return`<div class="card mesventes"><h2>Mes ventes</h2><div class="kpis small">${kpi('En attente',N(att.length),F(sum(att,o=>totals(o).ttc)),att.length?'alert':'')}${kpi('Validées ce mois',N(ok.length),N(sum(ok,o=>totals(o).packs))+' packs · '+F(sum(ok,o=>totals(o).ttc)))}${kpi('Bonus accordés ce mois',N(sum(ok,o=>totals(o).bonus||0))+' pack(s)')}${kpi('Refusées ce mois',N(ko.length))}</div>
   ${table([{t:'Date',f:o=>dfr(o.date)},{t:'N°',f:o=>`<b>${x(o.num)}</b>`},{t:'Client',f:o=>x(cName(o.client))},{t:'Dépôt',f:o=>x(dName(o.depot))},{t:'Packs',n:1,f:o=>N(totals(o).packs)+(totals(o).bonus?` <small class="up">+${N(totals(o).bonus)}</small>`:'')},{t:'Montant',n:1,f:o=>F(totals(o).ttc)},{t:'Règlement',f:o=>x((o.vente&&o.vente.cond)||o.cond||'')},{t:'Statut',f:lab}],mine.slice(0,12),{click:'openOrder',empty:'Aucune vente saisie pour le moment.'})}
   ${mine.length>12?`<p class="muted small">Les 12 dernières sont affichées. Toutes vos ventes sont dans Commandes & ventes.</p>`:''}</div>`}
 RENDER.tableau=(orig=>()=>{const h=orig();const mv=mesVentesHtml();if(!mv)return h;const i=h.indexOf('</section>');return i<0?mv+h:h.slice(0,i+10)+mv+h.slice(i+10)})(RENDER.tableau);
@@ -2311,7 +2311,7 @@ RENDER.suividc=()=>{const t=today();const a=ST.dca||t.slice(0,7)+'-01',b=ST.dcb|
     body=`<p class="muted small">Objectif : <b>${N(o)} packs vendus par jour</b> par la Direction commerciale (packs facturés, hors bonus offerts).</p>${table([{t:'Jour',f:r=>dfr(r.d)},{t:'Packs vendus',n:1,f:r=>N(r.fact)},{t:'Bonus offerts',n:1,f:r=>r.bonus?'+'+N(r.bonus):'—'},{t:'Total sorti du dépôt',n:1,f:r=>N(r.tot)},{t:'Objectif',n:1,f:()=>N(o)},{t:'Réalisation',f:r=>objBar(r.fact,o)}],rows,{empty:'Aucun jour.'})}`}
   if(tab==='clients')body=`<p class="muted small">Les clients de la Direction commerciale et les packs que le Responsable commercial leur a vendus sur la période.</p>${table([{t:'Client',f:r=>`<b>${x(r.nom)}</b>`},{t:'Localisation',f:r=>x(r.loc||'—')},{t:'Contact',f:r=>x(r.tel||'—')},{t:'Ventes',n:1,f:r=>N(r.n)},{t:'Packs vendus',n:1,f:r=>N(r.fact)},{t:'Bonus offerts',n:1,f:r=>r.bonus?'+'+N(r.bonus):'—'},{t:'Montant',n:1,f:r=>F(r.mt)}],cl,{click:'openClient',empty:'Aucune vente de la Direction commerciale sur la période.'})}`;
   if(tab==='recus')body=`<p class="muted small">Ce que l'usine a remis à la Direction commerciale : les packs facturés et les packs de bonus (non facturés) entrent dans le stock de la Direction commerciale.</p>${table([{t:'Date',f:f=>dfr(f.date)},{t:'Facture',f:f=>`<b>${x(f.num)}</b>`},{t:'Packs facturés',n:1,f:f=>N(packsFact(f))},{t:'Bonus (non facturé)',n:1,f:f=>packsBonus(f)?'+'+N(packsBonus(f)):'—'},{t:'Total remis',n:1,f:f=>`<b>${N(packsFact(f)+packsBonus(f))}</b>`},{t:'Montant',n:1,f:f=>F(f.ttc)},...(fin?[{t:'Reste à payer',n:1,f:f=>{const r=invEtat(f).reste;return r?`<b class="down">${F(r)}</b>`:'<span class="up">payée</span>'}}]:[])],k.recus.slice().sort((x1,x2)=>x2.date.localeCompare(x1.date)),{click:'openInvoice',empty:'Rien reçu de l\'usine sur la période.'})}
-    ${k.att.length?`<div class="note warn">${N(k.att.length)} sortie(s) de l'usine vers la Direction commerciale attendent la validation du DG (${N(sum(k.att,z=>totals(z).packs))} packs).</div>`:''}`;
+    ${k.att.length?`<div class="note warn">${N(k.att.length)} sortie(s) de l'usine vers la Direction commerciale sont en attente de traitement (${N(sum(k.att,z=>totals(z).packs))} packs).</div>`:''}`;
   return`<section class="head"><div><h1>Direction commerciale</h1><p class="muted">Ce que l'usine remet à la Direction commerciale, ce qu'elle vend à ses propres clients, et l'objectif de ${N(o)} packs par jour.</p></div><div class="actions">${btn('Excel','dcXls',{cls:'ghost',i:'dl'})}</div></section>
   <div class="card objcard"><h3>Objectif du jour — ${dfr(t)}</h3>${objBar(j.fact,o)}${j.bonus?`<small class="muted"> · + ${N(j.bonus)} packs offerts (bonus)</small>`:''}</div>
   <div class="filters">${dateF('dca','Du')}${dateF('dcb','Au')}</div>
