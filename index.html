@@ -1959,9 +1959,86 @@ RENDER.aide=()=>`<section class="head"><div><h1>Guide d'utilisation</h1><p class
 <details><summary>Sauvegarde et restauration</summary><p>Les données sont stockées en continu dans la base centrale. Chaque semaine, l'administrateur exporte une sauvegarde JSON (Administration › Sauvegarde) et la conserve hors ligne. Pour restaurer : même écran, choisir le fichier, confirmer. L'opération est inscrite au journal d'audit.</p></details>
 </div>`;
 
+/* ----- Import d'un fichier exporté de Sage / Gescom (Excel ou CSV) : crée les ventes sans ressaisie ----- */
+const IMP_SYN={date:['date','date piece','date pièce','date facture','date de la piece','date document','date doc'],
+ piece:['n piece','n° piece','n° pièce','numero piece','n facture','n° facture','numero facture','numero','facture','piece','pièce','n doc','n° doc','n bl','reference','référence','num'],
+ client:['client','nom client','intitule client','intitulé client','intitule du tiers','intitulé du tiers','tiers','compte tiers','libelle client','raison sociale','nom du client'],
+ prod:['designation','désignation','article','produit','libelle article','libellé article','libelle','libellé'],
+ qty:['quantite','quantité','qte','qté','nb packs','packs'],
+ pu:['prix unitaire','pu ht','p u','p.u','pu','prix','prix de vente'],
+ pay:['mode de reglement','mode de règlement','reglement','règlement','mode paiement','mode de paiement','paiement']};
+const impNorm=s=>String(s==null?'':s).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9 ]+/g,' ').replace(/\s+/g,' ').trim();
+const impNum=v=>{if(typeof v==='number')return v;const n=parseFloat(String(v==null?'':v).replace(/[\s\u00a0]/g,'').replace(',','.'));return isNaN(n)?0:n};
+function impDate(v){if(v instanceof Date&&!isNaN(v))return fmtD(v);if(typeof v==='number'&&v>20000&&v<80000)return fmtD(new Date(Math.round((v-25569)*864e5)+12*36e5));
+  const s=String(v||'').trim();let m=s.match(/^(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{2,4})/);if(m){const y=m[3].length===2?'20'+m[3]:m[3];return`${y}-${String(m[2]).padStart(2,'0')}-${String(m[1]).padStart(2,'0')}`}
+  m=s.match(/^(\d{4})-(\d{2})-(\d{2})/);return m?m[0]:''}
+function impFindCols(H){const M={};for(const [k,syn] of Object.entries(IMP_SYN)){let best=-1,sc=0;H.forEach((h,i)=>{if(!h)return;let s=0;for(const y of syn){const n=impNorm(y);if(h===n)s=Math.max(s,3);else if(h.startsWith(n+' ')||h.endsWith(' '+n))s=Math.max(s,2);else if(n.length>3&&h.includes(n))s=Math.max(s,1)}if(s>sc){sc=s;best=i}});M[k]=best}return M}
+function impHeader(aoa){let bi=-1,bs=0;aoa.slice(0,40).forEach((r,i)=>{const H=r.map(impNorm);const M=impFindCols(H);const s=['client','prod','qty'].filter(k=>M[k]>=0).length*2+['date','piece','pu'].filter(k=>M[k]>=0).length;if(s>bs){bs=s;bi=i}});return bs>=4?bi:-1}
+function impVol(s){const m=String(s).replace(',','.').match(/(\d+(?:\.\d+)?)\s*(cl|l\b|litre)/i);if(!m)return 0;let v=parseFloat(m[1]);if(/cl/i.test(m[2]))v/=100;return v}
+function impMatchProd(des){const n=impNorm(des);const ps=L('prod',p=>p.statut!=='inactif');let p=ps.find(p=>impNorm(p.nom)===n||impNorm(p.code)===n);if(p)return p.id;p=ps.find(p=>n.includes(impNorm(p.nom))||n.includes(impNorm(p.code)));if(p)return p.id;
+  const v=impVol(des);if(v){const c=ps.filter(p=>Math.abs((+p.vol||impVol(p.nom))-v)<0.001);if(c.length===1)return c[0].id}return''}
+function impMatchCli(nom){const n=impNorm(nom);const c=L('client').find(c=>impNorm(c.nom)===n);return c?c.id:''}
+ACT.importSage=()=>{
+  if(!can('commandeCreer'))return toast('Droit insuffisant.','err');
+  const deps=depotsSaisie();const S={aoa:[],hi:-1,M:{},cliMap:{},prodMap:{},rows:[]};
+  const m=modal('Importer un fichier Sage / Gescom',`<p>Dans Sage ou Gescom, exportez les ventes ou factures en <b>Excel</b> (ou CSV), puis choisissez le fichier ici : les ventes sont créées sans ressaisie, comme si vous les aviez saisies. Une facture déjà importée est ignorée.</p>
+   <div class="grid-form">${fld({k:'iDepot',l:'Point de vente (stock)',type:'select',o:deps.map(d=>[d.id,d.nom]),empty:false},(deps[0]||{}).id)}${fld({k:'iCond',l:'Type des ventes du fichier',type:'select',o:[['comptant','Au comptant'],['crédit','À crédit']],empty:false},'comptant')}${fld({k:'iPay',l:'Mode de paiement (ventes au comptant)',type:'select',o:cfg().payModes,empty:false},cfg().payModes[0])}</div>
+   <label class="fld full"><span>Fichier exporté de Sage (.xlsx, .xls, .csv)</span><input type="file" id="iSageF" accept=".xlsx,.xls,.csv"></label><div id="iSageM"></div><div id="iSageR"></div>`,{wide:1,buttons:[{t:'Fermer',cls:'ghost'}]});
+  const $m=s=>m.querySelector(s);
+  const cols=[['date','Date'],['piece','N° de pièce / facture'],['client','Client'],['prod','Article / désignation'],['qty','Quantité (packs)'],['pu','Prix unitaire'],['pay','Mode de règlement']];
+  const analyse=()=>{
+    const H=(S.aoa[S.hi]||[]).map(impNorm);const M=S.M;const g=(r,k)=>M[k]>=0?r[M[k]]:'';
+    let last={date:'',piece:'',client:''};const rows=[];
+    for(const r of S.aoa.slice(S.hi+1)){const o={date:g(r,'date'),piece:String(g(r,'piece')||'').trim(),client:String(g(r,'client')||'').trim(),des:String(g(r,'prod')||'').trim(),qty:impNum(g(r,'qty')),pu:impNum(g(r,'pu')),pay:String(g(r,'pay')||'').trim()};
+      if(o.date!=='')last.date=o.date;else o.date=last.date;if(o.piece)last.piece=o.piece;else o.piece=last.piece;if(o.client)last.client=o.client;else o.client=last.client;
+      if(!o.des||!(o.qty>0)||!o.client)continue;if(/^total/i.test(o.client)||/^total/i.test(o.des))continue;o.d=impDate(o.date);rows.push(o)}
+    S.rows=rows;
+    for(const o of rows){const cn=impNorm(o.client);if(!(cn in S.cliMap))S.cliMap[cn]=impMatchCli(o.client)||'__new';const dn=impNorm(o.des);if(!(dn in S.prodMap))S.prodMap[dn]=impMatchProd(o.des)}
+    const groups=new Map();for(const o of rows){const k=o.piece||(o.d+'|'+impNorm(o.client));if(!groups.has(k))groups.set(k,[]);groups.get(k).push(o)}S.groups=[...groups.entries()];
+    const cli=[...new Map(rows.map(o=>[impNorm(o.client),o.client])).entries()];const art=[...new Map(rows.map(o=>[impNorm(o.des),o.des])).entries()];
+    const cl=L('client').filter(c=>c.statut!=='bloqué').sort((a,b)=>a.nom.localeCompare(b.nom));const ps=L('prod',p=>p.statut!=='inactif');
+    const bad=art.filter(([n])=>!S.prodMap[n]).length;
+    $m('#iSageR').innerHTML=!rows.length?'<div class="note warn">Aucune ligne de vente exploitable : vérifiez les colonnes ci-dessus.</div>':
+    `<p><b>${S.groups.length}</b> vente(s) (facture(s)) · <b>${rows.length}</b> ligne(s) · <b>${N(sum(rows,o=>o.qty))}</b> packs</p>
+     <h4>Correspondance des articles</h4><div class="scroll"><table class="tbl"><tbody>${art.map(([n,d])=>`<tr><td>${x(d)}</td><td><select data-pm="${x(n)}"><option value="">— choisir le format —</option>${ps.map(p=>`<option value="${p.id}"${S.prodMap[n]===p.id?' selected':''}>${x(p.nom)}</option>`).join('')}</select></td></tr>`).join('')}</tbody></table></div>
+     <h4>Correspondance des clients</h4><div class="scroll" style="max-height:260px"><table class="tbl"><tbody>${cli.map(([n,d])=>`<tr><td>${x(d)}</td><td><select data-cm="${x(n)}"><option value="__new"${S.cliMap[n]==='__new'?' selected':''}>➕ Créer ce client</option>${cl.map(c=>`<option value="${c.id}"${S.cliMap[n]===c.id?' selected':''}>${x(c.nom)}</option>`).join('')}</select></td></tr>`).join('')}</tbody></table></div>
+     ${bad?`<div class="note warn">${bad} article(s) sans format : choisissez-le dans la liste pour pouvoir importer.</div>`:`<button class="btn primary" id="iSageGo">Importer ${S.groups.length} vente(s)</button>`}<div id="iSageOut"></div>`;
+    $m('#iSageR').querySelectorAll('[data-pm]').forEach(s=>s.onchange=()=>{S.prodMap[s.dataset.pm]=s.value;analyse()});
+    $m('#iSageR').querySelectorAll('[data-cm]').forEach(s=>s.onchange=()=>{S.cliMap[s.dataset.cm]=s.value});
+    const go=$m('#iSageGo');if(go)go.onclick=importer;
+  };
+  const importer=()=>runQ(async()=>{
+    const depot=$m('[name=iDepot]').value,cond=$m('[name=iCond]').value,payDef=$m('[name=iPay]').value;if(!depotSaisieOk(depot))fail('Votre profil ne permet pas de saisir pour ce dépôt.');
+    const done=[],skip=[],err=[];const real=fmtD(new Date());const newCli={};
+    for(const [k,ls] of S.groups){const piece=ls[0].piece;const ref=piece?'Sage '+piece:'';const lab=piece||('du '+dfr(ls[0].d)+' — '+ls[0].client);
+      try{
+        if(ref&&L('order',o=>o.vente&&o.vente.ref===ref&&o.statut!=='annulée').length){skip.push(lab+' : déjà importée');continue}
+        const cn=impNorm(ls[0].client);let cid=S.cliMap[cn];
+        if(cid==='__new'){if(!newCli[cn]){const circ=circuitDuDepot(depot)||'';const nc=await clientSave({circuit:circ,nom:ls[0].client,tel:'à compléter',adresse:'à compléter',cat:'Boutique',statut:'actif',cond:'comptant'});newCli[cn]=nc.id}cid=newCli[cn]}
+        const lines=[];for(const o of ls){const pid=S.prodMap[impNorm(o.des)];if(!pid)fail('Article sans format : '+o.des);const e=lines.find(l=>l.prod===pid);if(e&&(!o.pu||e.puSaisi===o.pu||e.puSaisi==null))e.qty+=o.qty;else lines.push({prod:pid,qty:o.qty,puSaisi:can('prixVente')&&o.pu>0?o.pu:undefined})}
+        const d=ls[0].d&&ls[0].d<=real?ls[0].d:real;
+        const pm=cfg().payModes.find(p=>impNorm(p)===impNorm(ls[0].pay))||payDef;
+        const r=await venteDirecte({client:cid,depot,lines,consignes:[],payMode:cond==='comptant'?pm:'',montant:0,ref,cond,canal:'direct',date:d});
+        done.push(lab+(r&&r.attente?' (en attente : voir Commandes à traiter)':''))}
+      catch(e){err.push(lab+' : '+(e.message||e))}}
+    await audit('Import Sage',`${done.length} vente(s) importée(s), ${skip.length} ignorée(s), ${err.length} en erreur`);
+    $m('#iSageOut').innerHTML=`<div class="note ${err.length?'warn':''}"><b>${done.length}</b> vente(s) importée(s) · ${skip.length} ignorée(s) · <b>${err.length}</b> en erreur</div>${skip.length?`<ul class="small">${skip.slice(0,15).map(s=>`<li>${x(s)}</li>`).join('')}</ul>`:''}${err.length?`<ul class="small">${err.slice(0,30).map(s=>`<li>${x(s)}</li>`).join('')}</ul>`:''}`;
+    const b=$m('#iSageGo');if(b)b.remove();
+  },'Import terminé');
+  $m('#iSageF').onchange=async e=>{const f=e.target.files[0];if(!f)return;if(!window.XLSX)return toast('Module Excel non chargé.','err');
+    try{const wb=XLSX.read(await f.arrayBuffer(),{cellDates:true});S.wb=wb;S.sheet=wb.SheetNames[0];load()}catch(er){$m('#iSageM').innerHTML='<div class="note warn">Fichier illisible. Exportez-le depuis Sage en Excel (.xlsx) ou CSV.</div>'}};
+  const load=()=>{S.aoa=XLSX.utils.sheet_to_json(S.wb.Sheets[S.sheet],{header:1,defval:'',raw:true});S.hi=impHeader(S.aoa);
+    if(S.hi<0){$m('#iSageM').innerHTML='<div class="note warn">Colonnes non reconnues : il faut au minimum <b>Client</b>, <b>Désignation / Article</b> et <b>Quantité</b>. Envoyez-moi un exemple de fichier pour que j\'adapte la lecture.</div>';$m('#iSageR').innerHTML='';return}
+    S.M=impFindCols(S.aoa[S.hi].map(impNorm));const H=S.aoa[S.hi].map(String);
+    $m('#iSageM').innerHTML=`${S.wb.SheetNames.length>1?`<label class="fld"><span>Feuille</span><select id="iSh">${S.wb.SheetNames.map(n=>`<option${n===S.sheet?' selected':''}>${x(n)}</option>`).join('')}</select></label>`:''}<details><summary>Colonnes reconnues (modifiables)</summary><div class="grid-form">${cols.map(([k,l])=>`<label class="fld"><span>${l}</span><select data-col="${k}"><option value="-1">— aucune —</option>${H.map((h,i)=>`<option value="${i}"${S.M[k]===i?' selected':''}>${x(h||'(colonne '+(i+1)+')')}</option>`).join('')}</select></label>`).join('')}</div></details>`;
+    const sh=$m('#iSh');if(sh)sh.onchange=()=>{S.sheet=sh.value;S.cliMap={};S.prodMap={};load()};
+    $m('#iSageM').querySelectorAll('[data-col]').forEach(s=>s.onchange=()=>{S.M[s.dataset.col]=+s.value;analyse()});analyse()};
+};
+
 /* ----- Saisie des opérations (page unique) ----- */
 function saisieTiles(){if(!ME)return[];const T=[
  ['Ventes','Saisir une vente','Vente au comptant ou à crédit : client, dépôt, nombre de packs pris (bonus calculé)','coin','t1',()=>can('commandeCreer'),()=>venteModal()],
+ ['Ventes','Importer un fichier Sage / Gescom','Exportez les ventes depuis Sage en Excel : elles sont créées automatiquement, sans ressaisie','box','t2',()=>can('commandeCreer')&&ME.role!=='dist',()=>ACT.importSage()],
  ['Trésorerie','Encaissement','Paiement reçu d\'un client sur une facture (comptant ou crédit), avec reçu','wallet','t2',()=>can('encaisser'),()=>payModal()],
  ['Trésorerie','Versement en banque','Argent de la caisse déposé à la banque (ou retrait, virement)','bank','t1',()=>can('tresorerieGerer'),()=>ACT.trsTransfert()],
  ['Trésorerie','Arrêté de caisse','Arrêter les recettes de la journée : compter la caisse et constater l\'écart','clock','t3',()=>can('tresorerieGerer'),()=>ACT.trsArrete()],
