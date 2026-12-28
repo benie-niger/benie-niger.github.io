@@ -1078,7 +1078,7 @@ const PAGES=[
  {id:'tableau',t:'Tableau de bord',ic:'dash',p:'dash',g:'Pilotage'},
  {id:'validations',t:'Commandes à traiter',ic:'shield',p:'commandeValider',g:'Pilotage'},
  {id:'saisie',t:'Saisie des opérations',ic:'plus',p:'__saisie',g:'Pilotage'},
- {id:'suividc',t:'Direction commerciale',ic:'target',p:'suiviDC',g:'Pilotage'},
+ {id:'suividc',t:'Suivi des ventes',ic:'target',p:'suiviDC',g:'Pilotage'},
  {id:'commandes',t:'Commandes & ventes',ic:'cart',p:'commandes',g:'Commercial'},
  {id:'clients',t:'Clients',ic:'users',p:'clients',g:'Commercial'},
  {id:'tarifs',t:'Tarifs & remises',ic:'tag',p:'tarifs',g:'Commercial'},
@@ -2394,28 +2394,43 @@ function dcChiffres(a,b){const C=clientDC(),D=depotDC();if(!C||!D)return null;
     vFact:sum(ventes,packsFact),vBonus:sum(ventes,packsBonus),vMt:sum(ventes,f=>f.ttc)}}
 function dcJour(d){const k=dcChiffres(d,d);return k?{fact:k.vFact,bonus:k.vBonus,tot:k.vFact+k.vBonus}:{fact:0,bonus:0,tot:0}}
 function objBar(v,o){const p=o?Math.min(100,Math.round(v/o*100)):0;return`<div class="objbar"><div style="width:${p}%" class="${p>=100?'ok':p>=60?'mid':'low'}"></div></div><small class="muted">${N(v)} / ${N(o)} packs — ${p} %</small>`}
+/* Vue d'ensemble de toutes les ventes (usine + direction commerciale) */
+function ventesGlobal(a,b){const fs=L('invoice',f=>f.nature==='produits'&&f.statut!=='annulée'&&f.date>=a&&f.date<=b);
+  const circs=['usine-dc','usine-clients','dc-clients'];const z=()=>({n:0,fact:0,bonus:0,mt:0});
+  const tot={all:z()};for(const c of circs)tot[c]=z();const jour={};
+  for(const f of fs){const c=circuitVente(f);const add=r=>{r.n++;r.fact+=packsFact(f);r.bonus+=packsBonus(f);r.mt+=f.ttc};add(tot.all);add(tot[c]);
+    const j=jour[f.date]=jour[f.date]||{d:f.date,id:f.date,all:z(),'usine-dc':z(),'usine-clients':z(),'dc-clients':z()};add(j.all);add(j[c])}
+  const cli={};for(const f of fs){const c=G('client',f.client)||{};const r=cli[f.client]=cli[f.client]||{id:f.client,nom:c.nom||'—',circ:CIRC_LAB[circuitVente(f)],n:0,fact:0,bonus:0,mt:0};r.n++;r.fact+=packsFact(f);r.bonus+=packsBonus(f);r.mt+=f.ttc}
+  return{tot,circs,jours:Object.values(jour).sort((x1,x2)=>x2.d.localeCompare(x1.d)),cli:Object.values(cli).sort((x1,x2)=>x2.mt-x1.mt)}}
 RENDER.suividc=()=>{const t=today();const a=ST.dca||t.slice(0,7)+'-01',b=ST.dcb||t;const k=dcChiffres(a,b);
-  if(!k)return`<section class="head"><div><h1>Direction commerciale</h1></div></section><div class="empty">Aucun client « Direction commerciale » relié à un dépôt.</div>`;
+  const G2=ventesGlobal(a,b);const tab0=['global','jour','clients','recus'].includes(ST.dct)?ST.dct:'global';
+  if(!k){ST.dct='global';return`<section class="head"><div><h1>Suivi des ventes</h1></div></section><div class="empty">Aucun client « Direction commerciale » relié à un dépôt.</div>`}
   const j=dcJour(t),o=objDC();const sDC=sum(prodsActifs(),p=>stock(p.id,k.D).dispo);const fin=can('facturation')||can('tresorerie');
   const jours=[];for(let d=a;d<=b;d=addDays(d,1))jours.push(d);
   const parCli={};for(const f of k.ventes){const c=G('client',f.client)||{};const r=parCli[f.client]=parCli[f.client]||{id:f.client,nom:c.nom||'—',loc:c.adresse||'',tel:c.tel||'',fact:0,bonus:0,mt:0,n:0};r.fact+=packsFact(f);r.bonus+=packsBonus(f);r.mt+=f.ttc;r.n++}
   const cl=Object.values(parCli).sort((x1,x2)=>x2.fact-x1.fact);
-  const tab=ST.dct||'jour';
+  const tab=tab0;
   let body='';
+  if(tab==='global'){const T=G2.tot,L3=c=>CIRC_LAB[c];
+    body=`<div class="kpis small">${G2.circs.map(c=>kpi(L3(c),N(T[c].fact+T[c].bonus)+' packs',`${N(T[c].fact)} facturés + ${N(T[c].bonus)} bonus · ${F(T[c].mt)}`)).join('')}</div>
+    <h3>Ventes jour par jour</h3>${table([{t:'Jour',f:r=>dfr(r.d)},{t:'Usine → DC',n:1,f:r=>r['usine-dc'].n?N(r['usine-dc'].fact+r['usine-dc'].bonus):'—'},{t:'Usine → clients',n:1,f:r=>r['usine-clients'].n?N(r['usine-clients'].fact+r['usine-clients'].bonus):'—'},{t:'DC → clients',n:1,f:r=>r['dc-clients'].n?N(r['dc-clients'].fact+r['dc-clients'].bonus):'—'},{t:'Total packs',n:1,f:r=>`<b>${N(r.all.fact+r.all.bonus)}</b>`},{t:'Chiffre d\'affaires',n:1,f:r=>F(r.all.mt)}],G2.jours,{empty:'Aucune vente sur la période.'})}
+    <h3>Ventes par client</h3>${table([{t:'Client',f:r=>`<b>${x(r.nom)}</b>`},{t:'Circuit',f:r=>x(r.circ)},{t:'Ventes',n:1,f:r=>N(r.n)},{t:'Packs facturés',n:1,f:r=>N(r.fact)},{t:'Bonus',n:1,f:r=>r.bonus?'+'+N(r.bonus):'—'},{t:'Montant',n:1,f:r=>F(r.mt)}],G2.cli,{click:'openClient',empty:'Aucune vente sur la période.'})}`}
   if(tab==='jour'){const rows=jours.slice().reverse().map(d=>({id:d,d,...dcJour(d)}));
     body=`<p class="muted small">Objectif : <b>${N(o)} packs vendus par jour</b> par la Direction commerciale (packs facturés, hors bonus offerts).</p>${table([{t:'Jour',f:r=>dfr(r.d)},{t:'Packs vendus',n:1,f:r=>N(r.fact)},{t:'Bonus offerts',n:1,f:r=>r.bonus?'+'+N(r.bonus):'—'},{t:'Total sorti du dépôt',n:1,f:r=>N(r.tot)},{t:'Objectif',n:1,f:()=>N(o)},{t:'Réalisation',f:r=>objBar(r.fact,o)}],rows,{empty:'Aucun jour.'})}`}
   if(tab==='clients')body=`<p class="muted small">Les clients de la Direction commerciale et les packs que le Responsable commercial leur a vendus sur la période.</p>${table([{t:'Client',f:r=>`<b>${x(r.nom)}</b>`},{t:'Localisation',f:r=>x(r.loc||'—')},{t:'Contact',f:r=>x(r.tel||'—')},{t:'Ventes',n:1,f:r=>N(r.n)},{t:'Packs vendus',n:1,f:r=>N(r.fact)},{t:'Bonus offerts',n:1,f:r=>r.bonus?'+'+N(r.bonus):'—'},{t:'Montant',n:1,f:r=>F(r.mt)}],cl,{click:'openClient',empty:'Aucune vente de la Direction commerciale sur la période.'})}`;
   if(tab==='recus')body=`<p class="muted small">Ce que l'usine a remis à la Direction commerciale : les packs facturés et les packs de bonus (non facturés) entrent dans le stock de la Direction commerciale.</p>${table([{t:'Date',f:f=>dfr(f.date)},{t:'Facture',f:f=>`<b>${x(f.num)}</b>`},{t:'Packs facturés',n:1,f:f=>N(packsFact(f))},{t:'Bonus (non facturé)',n:1,f:f=>packsBonus(f)?'+'+N(packsBonus(f)):'—'},{t:'Total remis',n:1,f:f=>`<b>${N(packsFact(f)+packsBonus(f))}</b>`},{t:'Montant',n:1,f:f=>F(f.ttc)},...(fin?[{t:'Reste à payer',n:1,f:f=>{const r=invEtat(f).reste;return r?`<b class="down">${F(r)}</b>`:'<span class="up">payée</span>'}}]:[])],k.recus.slice().sort((x1,x2)=>x2.date.localeCompare(x1.date)),{click:'openInvoice',empty:'Rien reçu de l\'usine sur la période.'})}
     ${k.att.length?`<div class="note warn">${N(k.att.length)} sortie(s) de l'usine vers la Direction commerciale sont en attente de traitement (${N(sum(k.att,z=>totals(z).packs))} packs).</div>`:''}`;
-  return`<section class="head"><div><h1>Direction commerciale</h1><p class="muted">Ce que l'usine remet à la Direction commerciale, ce qu'elle vend à ses propres clients, et l'objectif de ${N(o)} packs par jour.</p></div><div class="actions">${btn('Excel','dcXls',{cls:'ghost',i:'dl'})}</div></section>
+  return`<section class="head"><div><h1>Suivi des ventes</h1><p class="muted">Toutes les ventes : usine vers clients directs, usine vers Direction commerciale, Direction commerciale vers ses clients. Objectif de la Direction commerciale : ${N(o)} packs par jour.</p></div><div class="actions">${btn('Excel','dcXls',{cls:'ghost',i:'dl'})}</div></section>
   <div class="card objcard"><h3>Objectif du jour — ${dfr(t)}</h3>${objBar(j.fact,o)}${j.bonus?`<small class="muted"> · + ${N(j.bonus)} packs offerts (bonus)</small>`:''}</div>
   <div class="filters">${dateF('dca','Du')}${dateF('dcb','Au')}</div>
-  <div class="kpis">${kpi('Reçu de l\'usine',N(k.recFact+k.recBonus)+' packs',`${N(k.recFact)} facturés + ${N(k.recBonus)} bonus`)}${kpi('Vendu aux clients',N(k.vFact+k.vBonus)+' packs',`${N(k.vFact)} facturés + ${N(k.vBonus)} bonus`)}${kpi('Stock de la Direction commerciale',N(sDC)+' packs','disponible aujourd\'hui')}${fin?kpi('Dû par la Direction commerciale à l\'usine',F(k.recDu),'factures usine non réglées',k.recDu?'alert':''):kpi('Chiffre d\'affaires',F(k.vMt),'ventes aux clients')}</div>
-  ${tabs('dct',[['jour','Objectif jour par jour'],['clients','Ventes par client'],['recus','Reçu de l\'usine']])}${body}`};
+  <div class="kpis">${kpi('Total des ventes',N(G2.tot.all.fact+G2.tot.all.bonus)+' packs',`${N(G2.tot.all.n)} vente(s) · ${F(G2.tot.all.mt)}`)}${kpi('Reçu de l\'usine',N(k.recFact+k.recBonus)+' packs',`${N(k.recFact)} facturés + ${N(k.recBonus)} bonus`)}${kpi('Vendu aux clients',N(k.vFact+k.vBonus)+' packs',`${N(k.vFact)} facturés + ${N(k.vBonus)} bonus`)}${kpi('Stock de la Direction commerciale',N(sDC)+' packs','disponible aujourd\'hui')}${fin?kpi('Dû par la Direction commerciale à l\'usine',F(k.recDu),'factures usine non réglées',k.recDu?'alert':''):kpi('Chiffre d\'affaires',F(k.vMt),'ventes aux clients')}</div>
+  ${tabs('dct',[['global','Vue d\'ensemble'],['jour','Objectif Direction commerciale'],['clients','Ventes par client'],['recus','Reçu de l\'usine']])}${body}`};
 ACT.dcXls=()=>{const t=today();const a=ST.dca||t.slice(0,7)+'-01',b=ST.dcb||t;const k=dcChiffres(a,b);if(!k)return;const o=objDC();
   const jours=[];for(let d=a;d<=b;d=addDays(d,1))jours.push(d);
   const parCli={};for(const f of k.ventes){const c=G('client',f.client)||{};const r=parCli[f.client]=parCli[f.client]||[c.nom||'',c.adresse||'',c.tel||'',0,0,0];r[3]+=packsFact(f);r[4]+=packsBonus(f);r[5]+=f.ttc}
-  xlsxSave(`Direction_commerciale_${a}_${b}.xlsx`,[
+  const GG=ventesGlobal(a,b);
+  xlsxSave(`Suivi_des_ventes_${a}_${b}.xlsx`,[
+    {name:'Ensemble des ventes',title:`Ventes — du ${dfr(a)} au ${dfr(b)}`,head:['Jour','Usine → DC (packs)','Usine → clients (packs)','DC → clients (packs)','Total packs','Chiffre d\'affaires'],rows:GG.jours.map(r=>[dfr(r.d),r['usine-dc'].fact+r['usine-dc'].bonus,r['usine-clients'].fact+r['usine-clients'].bonus,r['dc-clients'].fact+r['dc-clients'].bonus,r.all.fact+r.all.bonus,r.all.mt])},
     {name:'Objectif par jour',title:`Direction commerciale — objectif ${o} packs/jour — du ${dfr(a)} au ${dfr(b)}`,head:['Jour','Packs vendus','Bonus offerts','Total sorti','Objectif','Réalisation %'],rows:jours.map(d=>{const z=dcJour(d);return[dfr(d),z.fact,z.bonus,z.tot,o,o?Math.round(z.fact/o*100):0]})},
     {name:'Ventes par client',title:'Ventes de la Direction commerciale par client',head:['Client','Localisation','Contact','Packs vendus','Bonus offerts','Montant'],rows:Object.values(parCli)},
     {name:'Reçu de l\'usine',title:'Packs remis par l\'usine à la Direction commerciale',head:['Date','Facture','Packs facturés','Bonus (non facturé)','Total remis','Montant'],rows:k.recus.map(f=>[dfr(f.date),f.num,packsFact(f),packsBonus(f),packsFact(f)+packsBonus(f),f.ttc])}])};
