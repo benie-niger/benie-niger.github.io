@@ -1134,7 +1134,6 @@ const PAGES=[
  {id:'stocks',t:'Stocks & dépôts',ic:'box',p:'stocks',g:'Logistique'},
  {id:'consignes',t:'Consignes & emballages',ic:'crate',p:'consignes',g:'Logistique'},
  {id:'facturation',t:'Facturation & recouvrement',ic:'doc',p:'facturation',g:'Finance'},
- {id:'recouvrement',t:'Recouvrement',ic:'wallet',p:'recouvrement',g:'Finance'},
  {id:'rapports',t:'Rapports & exports',ic:'chart',p:'reporting',g:'Finance'},
  {id:'tresorerie',t:'Trésorerie',ic:'bank',p:'tresorerie',g:'Finance'},
  {id:'documents',t:'Documents administratifs',ic:'doc',p:'__docs',g:'Finance'},
@@ -1770,21 +1769,6 @@ function recouvrData(){const imp=L('invoice',f=>f.statut!=='annulée'&&invEtat(f
   for(const f of imp){const r=par[f.client]=par[f.client]||{id:f.client,nom:cName(f.client),n:0,du:0,echu:0,retard:0,fac:[]};r.n++;r.du+=f.e.reste;if(f.e.echu){r.echu+=f.e.reste;r.retard=Math.max(r.retard,f.e.retard)}r.fac.push(f)}
   for(const r of Object.values(par)){const rs=rel.filter(z=>z.client===r.id).sort((a,b)=>b.date.localeCompare(a.date)||String(b.ts).localeCompare(String(a.ts)));r.derRel=rs[0]||null;r.prom=rs.find(z=>z.promesse)||null}
   return{imp,rel,cl:Object.values(par).sort((a,b)=>b.echu-a.echu||b.du-a.du)}}
-RENDER.recouvrement=()=>{const tab=tabOf('rc','clients');const D=recouvrData();const t=today();
-  const tDu=sum(D.cl,r=>r.du),tEch=sum(D.cl,r=>r.echu);const mois=t.slice(0,7);
-  const encMois=sum(L('pay',p=>(p.type==='règlement'||p.type==='avance')&&p.date.startsWith(mois)),p=>p.montant);
-  const aRel=D.cl.filter(r=>r.echu>0&&(!r.derRel||dPlusC(r.derRel.date,7)<=t)).length;
-  const prAtt=D.cl.filter(r=>r.prom&&r.prom.promesse<t).length;
-  const bucket=(a,b)=>sum(D.imp.filter(f=>f.e.retard>=a&&f.e.retard<=b),f=>f.e.reste);
-  let body='';
-  if(tab==='clients')body=table([{t:'Client',f:r=>`<b>${x(r.nom)}</b>`},{t:'Factures ouvertes',n:1,f:r=>N(r.n)},{t:'Total dû',n:1,f:r=>F(r.du)},{t:'Dont échu',n:1,f:r=>r.echu?`<b class="down">${F(r.echu)}</b>`:'—'},{t:'Retard max',n:1,f:r=>r.retard?`${r.retard} j`:'—'},{t:'Dernière relance',f:r=>r.derRel?`${dfr(r.derRel.date)} · ${x(r.derRel.mode)}`:'<span class="muted">jamais</span>'},{t:'Promesse de paiement',f:r=>r.prom?`${dfr(r.prom.promesse)}${r.prom.montantPromis?' · '+F(r.prom.montantPromis):''}${r.prom.promesse<t?' <b class="down">non tenue</b>':''}`:'—'},
-    {t:'',f:r=>btn('Relancer','recRelance',{id:r.id,cls:'sm'})+(can('encaisser')?' '+btn('Encaisser','recPay',{id:r.id,cls:'sm primary'}):'')+' '+btn('État','stmtPdf',{id:r.id,cls:'sm ghost',i:'dl'})}],D.cl,{empty:'Aucune créance : tous les clients sont à jour.'});
-  if(tab==='factures')body=table([{t:'Facture',f:f=>`<b>${x(f.num)}</b>`},{t:'Client',f:f=>x(cName(f.client))},{t:'Échéance',f:f=>dfr(f.echeance)},{t:'Retard',n:1,f:f=>f.e.retard?`<b class="down">${f.e.retard} j</b>`:'—'},{t:'Montant TTC',n:1,f:f=>F(f.ttc)},{t:'Reste à payer',n:1,f:f=>`<b>${F(f.e.reste)}</b>`}],D.imp.slice().sort((a,b)=>b.e.retard-a.e.retard),{empty:'Aucune facture impayée.'});
-  if(tab==='relances')body=table([{t:'Date',f:z=>dfr(z.date)},{t:'Client',f:z=>x(cName(z.client))},{t:'Moyen',f:z=>x(z.mode)},{t:'Résultat',f:z=>x(z.note||'')},{t:'Promesse',f:z=>z.promesse?dfr(z.promesse)+(z.montantPromis?' · '+F(z.montantPromis):''):'—'},{t:'Par',f:z=>x(z.par)}],D.rel.slice().sort((a,b)=>b.date.localeCompare(a.date)||String(b.ts).localeCompare(String(a.ts))),{empty:'Aucune relance enregistrée.'});
-  return`<section class="head"><div><h1>Recouvrement</h1><p class="muted">Créances clients, relances et promesses de paiement.</p></div><div class="actions">${btn('Nouvelle relance','recRelance',{cls:'ghost',i:'plus'})}${can('encaisser')?btn('Encaissement','newPay',{cls:'primary',i:'plus'}):''}${btn('Excel','recXls',{cls:'ghost',i:'dl'})}</div></section>
-  <div class="kpis">${kpi('Créances à recouvrer',F(tDu),N(D.cl.length)+' client(s)')}${kpi('Dont échues',F(tEch),'',tEch?'alert':'')}${kpi('Encaissé ce mois',F(encMois))}${kpi('Clients à relancer',N(aRel),'échu, sans relance depuis 7 jours',aRel?'alert':'')}${kpi('Promesses non tenues',N(prAtt),'',prAtt?'alert':'')}</div>
-  <div class="kpis small">${kpi('Non échu',F(sum(D.imp.filter(f=>!f.e.echu),f=>f.e.reste)))}${kpi('1 à 30 jours',F(bucket(1,30)))}${kpi('31 à 60 jours',F(bucket(31,60)))}${kpi('61 à 90 jours',F(bucket(61,90)))}${kpi('Plus de 90 jours',F(bucket(91,1e6)),'','alert')}</div>
-  ${tabs('rc',[['clients','Par client'],['factures','Factures impayées'],['relances','Journal des relances']])}${body}`};
 ACT.recPay=d=>payModal({client:d.id});
 ACT.recRelance=d=>{const D=recouvrData();const m=modal('Relance client',form([{k:'client',l:'Client',type:'select',o:D.cl.map(r=>[r.id,r.nom+' — dû '+F(r.du)]),empty:'Choisir un client',req:1},{k:'date',l:'Date',type:'date',req:1},{k:'mode',l:'Moyen',type:'select',o:['Appel téléphonique','Visite','SMS / WhatsApp','Courrier','Autre'],empty:false},{k:'note',l:'Résultat de la relance',type:'textarea'},{k:'promesse',l:'Date de paiement promise',type:'date'},{k:'montantPromis',l:'Montant promis (FCFA)',type:'number'}],{client:d.id||'',date:today(),mode:'Appel téléphonique'}),
    {buttons:[{t:'Annuler',cls:'ghost'},{t:'Enregistrer',cls:'primary',act:async w=>{const v=readForm(w);if(!v.client)fail('Choisissez un client.');if(!can('recouvrement'))fail('Réservé au recouvrement.');
@@ -2121,6 +2105,8 @@ function saisieTiles(){if(!ME)return[];const T=[
  ['Ventes','Saisir une vente','Vente au comptant ou à crédit : client, dépôt, nombre de packs pris (bonus calculé)','coin','t1',()=>can('commandeCreer'),()=>venteModal()],
  ['Ventes','Importer un fichier Sage / Gescom','Exportez les ventes depuis Sage en Excel : elles sont créées automatiquement, sans ressaisie','box','t2',()=>can('commandeCreer')&&ME.role!=='dist',()=>ACT.importSage()],
  ['Trésorerie','Encaissement','Paiement reçu d\'un client sur une facture (comptant ou crédit), avec reçu','wallet','t2',()=>can('encaisser'),()=>payModal()],
+ ['Recouvrement','Relance client','Noter une relance d\'un client en retard : moyen, résultat, date et montant promis','users','t4',()=>can('recouvrement'),()=>ACT.recRelance({})],
+ ['Recouvrement','Encaissement sur facture','Paiement reçu d\'un client en retard ou sur crédit, avec reçu','wallet','t2',()=>can('recouvrement')&&can('encaisser'),()=>payModal()],
  ['Trésorerie','Dépense','Enregistrer une dépense payée par la caisse ou la banque : salaires, carburant, fournitures, loyer…','wallet','t3',()=>can('tresorerieGerer'),()=>ACT.trsDepense()],
  ['Trésorerie','Versement en banque','Argent de la caisse déposé à la banque (ou retrait, virement)','bank','t1',()=>can('tresorerieGerer'),()=>ACT.trsTransfert()],
  ['Trésorerie','Arrêté de caisse','Arrêter les recettes de la journée : compter la caisse et constater l\'écart','clock','t3',()=>can('tresorerieGerer'),()=>ACT.trsArrete()],
