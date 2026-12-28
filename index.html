@@ -846,10 +846,6 @@ async function depenseTreso({compte,categorie,lib,benef,montant,date,ref,note}){
   if(compte==='caisse'&&soldeTreso('caisse',date)<+montant)fail(`Solde de caisse insuffisant au ${dfr(date)} : ${F(soldeTreso('caisse',date))}.`);
   const t={id:nid(),num:nextNum('tresor'),type:'depense',compte,categorie,lib:lib.trim(),benef:(benef||'').trim(),date,montant:+montant,ref:ref||'',note:note||'',par:meName(),parId:ME.id,ts:nowIso()};
   await put('tresor',t);await audit('Dépense',`${t.num} — ${t.categorie} — ${F(t.montant)} — ${cptNom(compte)}${t.lib?' — '+t.lib:''}`,t.id);return t}
-ACT.trsDepense=()=>{const ks=comptesTreso();
-  const m=modal('Nouvelle dépense',form([{k:'categorie',l:'Nature de la dépense',type:'select',o:DEP_CATS,empty:false},{k:'lib',l:'Motif / détail',req:1},{k:'benef',l:'Bénéficiaire (fournisseur, personne)'},{k:'montant',l:'Montant (FCFA)',type:'number',req:1},{k:'compte',l:'Payée par',type:'select',o:ks.map(k=>[k.id,k.nom]),empty:false},{k:'date',l:'Date',type:'date',req:1},{k:'ref',l:'N° de pièce / facture fournisseur'},{k:'note',l:'Observation'}],{compte:'caisse',date:today(),categorie:DEP_CATS[0]})+'<div class="live" id="dpI"></div>',
-   {buttons:[{t:'Annuler',cls:'ghost'},{t:'Enregistrer',cls:'primary',act:async w=>{const t=await depenseTreso(readForm(w));toast(`Dépense ${t.num} enregistrée`)}}]});
-  const upd=()=>{const c=m.querySelector('[name=compte]').value,d=m.querySelector('[name=date]').value||today();m.querySelector('#dpI').innerHTML=`Solde ${x(cptNom(c))} au ${dfr(d)} : <b>${F(soldeTreso(c,d))}</b>`};m.addEventListener('change',upd);upd()};
 /* Arrêté de caisse : recettes de la journée, solde théorique, montant compté, écart */
 function arreteCalc(date,cpt='caisse'){const veille=soldeTreso(cpt,dPlusC(date,-1));const ms=mvtsTreso(cpt,date,date).filter(m=>!(m.src==='tresor'&&(G('tresor',m.id)||{}).type==='arrete'));
   return{veille,recettes:sum(ms.filter(m=>m.src==='pay'),m=>m.ent-m.sor),sorties:sum(ms.filter(m=>m.src==='tresor'),m=>m.sor-m.ent),theorique:veille+sum(ms,m=>m.ent-m.sor),mvts:ms}}
@@ -2355,6 +2351,10 @@ ACT.trsArrete=()=>{const m=modal('Arrêté de caisse',form([{k:'date',l:'Journé
   const upd=()=>{const d=m.querySelector('[name=date]').value||today();const k=arreteCalc(d);const r=m.querySelector('[name=reel]').value;const e=r===''?null:+r-k.theorique;
     m.querySelector('#arI').innerHTML=`Solde de la veille : <b>${F(k.veille)}</b> · recettes du jour : <b class="up">${F(k.recettes)}</b> · versements / sorties : <b>${F(k.sorties)}</b><br>Solde théorique en caisse : <b class="big">${F(k.theorique)}</b>${e==null?'':` · écart : <b class="${e<0?'down':e>0?'up':''}">${e>0?'+':''}${F(e)}</b>${e<0?' (manquant)':e>0?' (excédent)':''}`}`};
   m.addEventListener('input',upd);m.addEventListener('change',upd);upd()};
+ACT.trsDepense=()=>{const ks=comptesTreso();
+  const m=modal('Nouvelle dépense',form([{k:'categorie',l:'Nature de la dépense',type:'select',o:DEP_CATS,empty:false},{k:'lib',l:'Motif / détail',req:1},{k:'benef',l:'Bénéficiaire (fournisseur, personne)'},{k:'montant',l:'Montant (FCFA)',type:'number',req:1},{k:'compte',l:'Payée par',type:'select',o:ks.map(k=>[k.id,k.nom]),empty:false},{k:'date',l:'Date',type:'date',req:1},{k:'ref',l:'N° de pièce / facture fournisseur'},{k:'note',l:'Observation'}],{compte:'caisse',date:today(),categorie:DEP_CATS[0]})+'<div class="live" id="dpI"></div>',
+   {buttons:[{t:'Annuler',cls:'ghost'},{t:'Enregistrer',cls:'primary',act:async w=>{const t=await depenseTreso(readForm(w));toast(`Dépense ${t.num} enregistrée`)}}]});
+  const upd=()=>{const c=m.querySelector('[name=compte]').value,d=m.querySelector('[name=date]').value||today();m.querySelector('#dpI').innerHTML=`Solde ${x(cptNom(c))} au ${dfr(d)} : <b>${F(soldeTreso(c,d))}</b>`};m.addEventListener('change',upd);upd()};
 ACT.trsArrPdf=d=>{const t=G('tresor',d.id);if(t)pdfArrete(t)};
 ACT.trsVerPdf=d=>{const t=G('tresor',d.id);if(t)pdfVersement(t)};
 function pdfArrete(t){const doc=pdfNew('ARRÊTÉ DE CAISSE',[`N° ${t.num}`,`Journée du ${dfr(t.date)}`,`Arrêté par ${t.par}`]);if(!doc)return;
