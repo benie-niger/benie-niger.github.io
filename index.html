@@ -1050,7 +1050,7 @@ function notifications(){
   if(c.conflits&&can('commandeValider')){const a=L('order',o=>o.statut==='en attente'&&o.conflits&&o.conflits.length);if(a.length)n.push({t:'Conflits de synchronisation',m:`${a.length} commande(s) saisie(s) hors connexion à revoir`,go:'commandes',lvl:'warn'})}
   if(c.tarifs&&can('tarifValider')){const a=L('tarif',t=>t.statut==='proposé').length+L('remq',t=>t.statut==='proposé').length;if(a)n.push({t:'Tarifs à valider',m:`${a} proposition(s) en attente`,go:'tarifs',lvl:'info'})}
   if(c.transferts&&can('transfert')){const a=L('transf',t=>t.statut==='expédié'||t.statut==='à expédier');if(a.length)n.push({t:'Transferts',m:`${a.length} transfert(s) à expédier ou réceptionner`,go:'stocks',lvl:'info'})}
-  if(c.retours&&(can('retourControle')||can('retourDecision'))){const a=L('ret',r=>r.statut==='à contrôler'||r.statut==='à décider');if(a.length)n.push({t:'Retours',m:`${a.length} retour(s) à contrôler ou décider`,go:'retours',lvl:'warn'})}
+  if(c.retours&&(can('retourControle')||can('retourDecision'))){const a=L('ret',r=>r.statut==='à contrôler'||r.statut==='à décider');if(a.length)n.push({t:'Retours',m:`${a.length} retour(s) à contrôler ou décider`,go:'commandes',lvl:'warn'})}
   if(c.sync&&OUTBOX.length)n.push({t:'Hors connexion',m:`${OUTBOX.length} opération(s) en attente de synchronisation`,go:ME.role==='com'||ME.role==='cz'?'terrain':'commandes',lvl:'warn'});
   if(c.credit&&can('clients'))for(const cl of scopeClients()){if(cl.plafond>0){const s=clientSolde(cl.id).solde;if(s>cl.plafond)n.push({t:'Plafond dépassé',m:`${cl.nom} : solde ${F(s)} / plafond ${F(cl.plafond)}`,go:'clients',lvl:'warn'})}}
   if(c.inactifs&&can('clients')){const a=clientsInactifs();if(a.length)n.push({t:'Clients inactifs',m:`${a.length} client(s) sans commande depuis ${cfg().inactifJours} jours`,go:'clients',lvl:'info'})}
@@ -1086,7 +1086,6 @@ const PAGES=[
  {id:'stocks',t:'Stocks & dépôts',ic:'box',p:'stocks',g:'Logistique'},
  {id:'consignes',t:'Consignes & emballages',ic:'crate',p:'consignes',g:'Logistique'},
  {id:'facturation',t:'Facturation & recouvrement',ic:'doc',p:'facturation',g:'Finance'},
- {id:'retours',t:'Retours & réclamations',ic:'undo',p:'retours',g:'Finance'},
  {id:'rapports',t:'Rapports & exports',ic:'chart',p:'reporting',g:'Finance'},
  {id:'tresorerie',t:'Trésorerie',ic:'bank',p:'tresorerie',g:'Finance'},
  {id:'documents',t:'Documents administratifs',ic:'doc',p:'__docs',g:'Finance'},
