@@ -1091,7 +1091,7 @@ const PAGES=[
  {id:'aide',t:'Aide & guide',ic:'help',p:null,g:'Système'}
 ];
 const SALUT={admin:'Administrateur',dg:'DG',dc:'Directeur commercial',rc:'Responsable commercial',cz:'Chef de zone',rd:'Responsable dépôt',rl:'Responsable logistique',compta:'Comptable',caisse:'Caissier',gc:'Gestionnaire des consignes'};
-const salut=()=>ME?(SALUT[ME.role]||ME.nom.split(' ')[0]):'';
+const salut=()=>ME?(ME.role==='compta'&&/^comptable$/i.test((ME.nom||'').trim())?'Youssouf':(SALUT[ME.role]||ME.nom.split(' ')[0])):'';
 const pageOk=p=>(p.id!=='consignes'||consOn())&&(!p.p||(p.p==='__saisie'?saisieTiles().length>0:p.p==='__docs'?DOC_ESSENTIELS.some(docOk):can(p.p)));
 function homePage(){if(!ME)return'aide';const r=ME.role;if(r==='dg'&&L('order',o=>o.statut==='en attente').length)return'validations';if(r==='com'||r==='cz')return'terrain';if(r==='dist')return'distributeur';if(r==='ch')return'chauffeur';const f=PAGES.find(p=>p.p&&can(p.p));return f?f.id:'aide'}
 
@@ -1291,7 +1291,7 @@ RENDER.tableau=()=>{
   const att=L('order',o=>o.statut==='en attente');const enc=L('deliv',d=>['planifiée','chargée','en cours'].includes(d.statut));
   const stockTot=sum(prodsActifs(),p=>stockProd(p.id).dispo);const rupt=notifications().filter(n=>n.t==='Rupture');
   const vide=!L('invoice').length;
-  return`<section class="head"><div><h1>Bienvenue ${x(salut())}</h1><p class="muted"><b>Pilotage commercial</b> · ${x(P.lab)} · du ${dfr(P.a)} au ${dfr(P.b)} — comparé au ${dfr(P.pa)} – ${dfr(P.pb)}</p></div>
+  return`<section class="head"><div><h1>Bienvenue, ${x(salut())}</h1><p class="muted"><b>Pilotage commercial</b> · ${x(P.lab)} · du ${dfr(P.a)} au ${dfr(P.b)} — comparé au ${dfr(P.pa)} – ${dfr(P.pb)}</p></div>
   <div class="filters">${selF('dp','Période',[['jour','Aujourd\'hui'],['mois','Mois en cours'],['annee','Année en cours'],['perso','Personnalisée']]).replace('<option value="">Période</option>','')}${ST.dp==='perso'?dateF('df','Du')+dateF('dt','Au'):''}</div></section>
   ${vide?`<div class="note">Aucune facture n'est encore enregistrée : les indicateurs se rempliront à mesure des ventes. Pour une démonstration, chargez le jeu de test dans <a href="#administration">Administration</a>.</div>`:''}
   <div class="strip3">${kpi('CA du jour (HT)',F(caJ))}${kpi('CA du mois (HT)',F(caM))}${kpi('CA de l\'année (HT)',F(caA))}</div>
@@ -2353,7 +2353,7 @@ DOC_TYPES.arr=['Arrêtés de caisse',()=>L('tresor',z=>z.type==='arrete').map(z=
 DOC_PERM.arr='tresorerie';DOC_ESSENTIELS.splice(4,0,'arr');
 
 /* ===================== « MES VENTES » sur le tableau de bord ===================== */
-function mesVentesHtml(){if(!ME)return'';const mine=L('order',o=>o.creePar===ME.id).sort((a,b)=>(b.date+b.num).localeCompare(a.date+a.num));if(!mine.length&&(!can('commandeCreer')||['dg','admin'].includes(ME.role)))return'';
+function mesVentesHtml(){return'';if(!ME)return'';const mine=L('order',o=>o.creePar===ME.id).sort((a,b)=>(b.date+b.num).localeCompare(a.date+a.num));if(!mine.length&&(!can('commandeCreer')||['dg','admin'].includes(ME.role)))return'';
   const m0=today().slice(0,7);const mm=mine.filter(o=>o.date.startsWith(m0));const att=mine.filter(o=>o.statut==='en attente'||o._hl);const ok=mm.filter(o=>!['en attente','refusée','annulée','brouillon'].includes(o.statut));const ko=mm.filter(o=>o.statut==='refusée');
   const lab=o=>o._hl?'<span class="bdg amber">hors connexion — envoi au retour du réseau</span>':o.statut==='en attente'?'<span class="bdg amber">en attente</span>':o.statut==='refusée'?'<span class="bdg red">refusée</span>':o.statut==='brouillon'?'<span class="bdg">brouillon</span>':'<span class="bdg green">validée</span>';
   return`<div class="card mesventes"><h2>Mes ventes</h2><div class="kpis small">${kpi('En attente',N(att.length),F(sum(att,o=>totals(o).ttc)),att.length?'alert':'')}${kpi('Validées ce mois',N(ok.length),N(sum(ok,o=>totals(o).packs))+' packs · '+F(sum(ok,o=>totals(o).ttc)))}${kpi('Bonus accordés ce mois',N(sum(ok,o=>totals(o).bonus||0))+' pack(s)')}${kpi('Refusées ce mois',N(ko.length))}</div>
@@ -2734,7 +2734,7 @@ async function supaLoad(){
   const r=await rpc('benie_load',{p_token:TOKEN});for(const k of COLS)S[k]={};for(const d of r.docs){if(S[d.col])S[d.col][d.id]=d.data}LAST_SYNC=r.now;
   for(const it of OUTBOX)if(!S[it.col][it.obj.id])S[it.col][it.obj.id]=it.obj;
   SRV_DOWN=false;MODE='db';resolveMe();snapSave();if(!REAL){$('#main').innerHTML=`<div class="pending"><img src="${LOGO}" alt=""><h1>Compte non rattaché</h1><p>Ce compte n'est associé à aucun profil actif. Contactez l'administrateur.</p><p>${btn('Se déconnecter','logout',{cls:'primary'})}</p></div>`;return}
-  touch();render();toast(`Bienvenue ${salut()} !`);clearInterval(POLL);POLL=setInterval(supaPoll,15000);
+  touch();render();toast(`Bienvenue, ${salut()} !`);clearInterval(POLL);POLL=setInterval(supaPoll,15000);
   productionAuto();clearInterval(window.PA_T);window.PA_T=setInterval(productionAuto,30*60000);
 }
 function autoSim(){const m=modal('Première connexion : chargement de la simulation',`<p>La base est vide. L'application génère maintenant trois mois d'activité fictive (septembre → aujourd'hui) pour la démonstration : dépôts, produits, tarifs, clients, commandes, livraisons, factures, encaissements, consignes, retours.</p><p class="muted">Données marquées « simulation », supprimables en un clic dans Administration › Démo & tests.</p><div class="live" id="simP">Préparation…</div>`,{buttons:[{t:'Génération en cours…',cls:'ghost',act:()=>false}]});
