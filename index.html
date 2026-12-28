@@ -213,6 +213,53 @@ body.nologin .fab{display:none}
  .modal{max-height:100vh;border-radius:14px}.mwrap{padding:6px}.mfoot .btn{flex:1 1 auto;justify-content:center}
  .tbl input.qty{width:76px}
 }
+
+/* ===== Nouveau design Bénie : bleu nuit + rose du logo (28/12/2026) ===== */
+:root{--rose:#e0457b;--rose2:#f4709d;--rosed:light-dark(#c42d66,#ff8db5);--rosebg:light-dark(#fdeaf1,#3a1f45);
+  --bg:light-dark(#f4f4fb,#0e1030);--card:light-dark(#ffffff,#181a45);--line:light-dark(#e6e5f3,#2b2d63);--sky:light-dark(#f1effa,#22244f);
+  --sh:0 1px 2px rgba(38,44,108,.06),0 8px 24px -8px rgba(38,44,108,.16)}
+body{background:var(--bg);background-image:radial-gradient(900px 420px at 105% -5%,light-dark(rgba(224,69,123,.13),rgba(224,69,123,.18)),transparent 70%),radial-gradient(800px 420px at -10% 0%,light-dark(rgba(38,44,108,.10),rgba(70,80,200,.16)),transparent 70%);background-attachment:fixed}
+a{color:var(--rosed)}
+#side{background:linear-gradient(175deg,#161a52 0%,#262c6c 52%,#3d2a78 100%);box-shadow:6px 0 30px -12px rgba(22,26,82,.5)}
+.brand{border-radius:18px;box-shadow:0 8px 22px -10px rgba(0,0,0,.45)}
+.brand+p{color:#f3b9d0}
+#nav .ng{color:#f59dbc;letter-spacing:.06em;text-transform:uppercase;font-size:10.5px;margin-top:18px}
+#nav a{border-radius:12px;transition:background .2s,transform .2s,padding-left .2s}
+#nav a:hover{background:rgba(255,255,255,.10);padding-left:14px}
+#nav a.on{background:linear-gradient(135deg,var(--rose),var(--rose2));color:#fff;box-shadow:0 8px 18px -8px rgba(224,69,123,.8)}
+#top{background:color-mix(in srgb,var(--bg) 78%,transparent);border-bottom:1px solid transparent;border-image:linear-gradient(90deg,var(--navy),var(--rose),transparent) 1}
+.gsearch input{border-radius:14px;box-shadow:var(--sh)}
+h1{background:linear-gradient(100deg,light-dark(#262c6c,#fff) 30%,light-dark(#c42d66,#ff9fc2));-webkit-background-clip:text;background-clip:text;color:transparent;-webkit-text-fill-color:transparent}
+.card,.kpi,.tile{border-radius:18px}
+.card{transition:box-shadow .25s}
+.card:hover{box-shadow:0 14px 32px -14px rgba(38,44,108,.28)}
+.kpi.big{border-top-color:var(--rose)}
+.kpi:hover,.tile:hover{box-shadow:0 16px 30px -14px rgba(224,69,123,.35)}
+.tile:hover{border-color:var(--rose)}
+.btn{border-radius:12px;transition:transform .15s,box-shadow .2s,border-color .2s}
+.btn:hover{border-color:var(--rose);transform:translateY(-1px)}
+.btn.primary,:root:not([data-theme=light]) .btn.primary{background:linear-gradient(135deg,#262c6c,#5a2d86 60%,#b43a82);border-color:transparent;color:#fff;box-shadow:0 8px 18px -8px rgba(90,45,134,.7)}
+.btn.primary:hover{background:linear-gradient(135deg,#2f3688,#6a34a0 60%,var(--rose));box-shadow:0 12px 22px -8px rgba(224,69,123,.6)}
+.btn:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,a:focus-visible{outline-color:color-mix(in srgb,var(--rose) 55%,transparent)}
+input:focus,select:focus,textarea:focus{border-color:var(--rose)}
+.tab.on{border-color:var(--rose)}.tab:hover{color:var(--rosed)}
+.chip.on{background:linear-gradient(135deg,#262c6c,#b43a82);border-color:transparent;color:#fff}
+.chip b{color:var(--rosed)}
+.tbl th{background:linear-gradient(180deg,var(--sky),color-mix(in srgb,var(--sky) 70%,var(--rosebg)));border-bottom-color:color-mix(in srgb,var(--rose) 35%,var(--line))}
+.tbl tr.clk:hover td{background:color-mix(in srgb,var(--rose) 7%,transparent)}
+.strip3 .kpi{background:linear-gradient(135deg,#1d2260 0%,#322a7a 55%,#a8367a 120%)}
+.strip3 .kpi span,.strip3 .kpi em{color:#f2c9dc}
+.kic.t1{--a1:#ff8fb1;--a2:#d6336f}.kic.t2{--a1:#8a8dff;--a2:#4a46c9}.kic.t3{--a1:#ffb199;--a2:#e0575a}.kic.t4{--a1:#c58bff;--a2:#7b3fc4}
+.fab{background:linear-gradient(135deg,#f4709d,#c42d66 60%,#7b3fc4);box-shadow:0 12px 26px -8px rgba(224,69,123,.65)}
+.toast{background:linear-gradient(135deg,#262c6c,#5a2d86)}
+.net.on{color:var(--green)}
+#bellP a{border-left-color:var(--rose);background:var(--sky)}
+#bellN{background:var(--rose)}
+.login{border-radius:24px;box-shadow:0 24px 60px -24px rgba(38,44,108,.45);border-top:5px solid var(--rose)}
+.objbar{background:light-dark(#ece9f7,#262853)}
+.mwrap{background:rgba(22,26,82,.55);backdrop-filter:blur(3px)}
+::selection{background:color-mix(in srgb,var(--rose) 30%,transparent)}
+::-webkit-scrollbar{width:10px;height:10px}::-webkit-scrollbar-thumb{background:linear-gradient(var(--navy),var(--rose));border-radius:10px}
 </style>
 <link rel="manifest" href="manifest.webmanifest"><meta name="theme-color" content="#262c6c"><link rel="apple-touch-icon" href="icon-192.png"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Bénie">
 </head>
