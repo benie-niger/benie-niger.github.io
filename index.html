@@ -2105,7 +2105,6 @@ function saisieTiles(){if(!ME)return[];const T=[
  ['Ventes','Saisir une vente','Vente au comptant ou à crédit : client, dépôt, nombre de packs pris (bonus calculé)','coin','t1',()=>can('commandeCreer'),()=>venteModal()],
  ['Ventes','Importer un fichier Sage / Gescom','Exportez les ventes depuis Sage en Excel : elles sont créées automatiquement, sans ressaisie','box','t2',()=>can('commandeCreer')&&ME.role!=='dist',()=>ACT.importSage()],
  ['Trésorerie','Encaissement','Paiement reçu d\'un client sur une facture (comptant ou crédit), avec reçu','wallet','t2',()=>can('encaisser'),()=>payModal()],
- ['Recouvrement','Relance client','Noter une relance d\'un client en retard : moyen, résultat, date et montant promis','users','t4',()=>can('recouvrement'),()=>ACT.recRelance({})],
  ['Recouvrement','Encaissement sur facture','Paiement reçu d\'un client en retard ou sur crédit, avec reçu','wallet','t2',()=>can('recouvrement')&&can('encaisser'),()=>payModal()],
  ['Trésorerie','Dépense','Enregistrer une dépense payée par la caisse ou la banque : salaires, carburant, fournitures, loyer…','wallet','t3',()=>can('tresorerieGerer'),()=>ACT.trsDepense()],
  ['Trésorerie','Versement en banque','Argent de la caisse déposé à la banque (ou retrait, virement)','bank','t1',()=>can('tresorerieGerer'),()=>ACT.trsTransfert()],
