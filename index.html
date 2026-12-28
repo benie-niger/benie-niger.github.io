@@ -307,7 +307,7 @@ function writeQueue(lim=8){
 async function hardDel(col,id){delete S[col][id];if(DB)await DB.collection(col).doc(id).delete();else lsSet('benie_local',S);touch()}
 
 /* ===================== PARAMÈTRES ===================== */
-const ROLES={admin:'Administrateur',dg:'Directeur Général',dc:'Directeur Commercial',rc:'Responsable commercial',cz:'Chef de zone',com:'Commercial',rd:'Responsable dépôt',mag:'Magasinier',rl:'Responsable logistique',ch:'Chauffeur / livreur',compta:'Comptable',caisse:'Caissier',gc:'Gestionnaire des consignes',dist:'Distributeur'};
+const ROLES={admin:'Administrateur',dg:'Directeur Général',dc:'Directeur Commercial',rc:'Responsable commercial',cz:'Chef de zone',com:'Commercial',rd:'Responsable dépôt',mag:'Magasinier',rl:'Responsable logistique',ch:'Chauffeur / livreur',compta:'Comptable',ac:'Assistant comptable',caisse:'Caissier',gc:'Gestionnaire des consignes',dist:'Distributeur'};
 const PERM_DEF={
   dash:['Tableau de bord Direction','admin dg dc rc cz compta'],
   produits:['Consulter les produits','admin dg dc rc cz com rd mag rl compta caisse gc'],
@@ -330,13 +330,13 @@ const PERM_DEF={
   livraisonGerer:['Planifier les livraisons','admin rl rd rc'],
   flotte:['Gérer les véhicules : carburant, vidanges et entretiens','admin dg rc rl rd'],
   livraisonConfirmer:['Confirmer les quantités livrées','admin rl rd ch rc'],
-  facturation:['Facturation et recouvrement (comptabilité)','admin dg compta caisse'],
-  facturer:['Émettre des factures','admin compta'],
-  encaisser:['Enregistrer des encaissements (comptabilité)','admin compta caisse'],
+  facturation:['Facturation et recouvrement (comptabilité)','admin dg ac caisse'],
+  facturer:['Émettre des factures','admin ac'],
+  encaisser:['Enregistrer des encaissements (comptabilité)','admin ac caisse'],
   suiviDC:['Suivi de la Direction commerciale (reçu de l\'usine, ventes, objectif)','admin dg compta rc dc'],
-  tresorerie:['Trésorerie : caisse, banque, versements, arrêtés de caisse','admin dg caisse'],
-  tresorerieGerer:['Saisir versements et arrêtés de caisse','admin caisse'],
-  avoir:['Émettre des avoirs','admin dg compta'],
+  tresorerie:['Trésorerie : caisse, banque, versements, arrêtés de caisse','admin dg ac caisse'],
+  tresorerieGerer:['Saisir versements et arrêtés de caisse','admin ac caisse'],
+  avoir:['Émettre des avoirs','admin dg ac'],
   consignes:['Consulter les consignes','admin dg gc rd mag compta rc'],
   consigneMvt:['Mouvements d\'emballages','admin gc rd mag rc'],
   retours:['Consulter retours et réclamations','admin dc rc rd mag compta gc'],
@@ -345,7 +345,7 @@ const PERM_DEF={
   retourDecision:['Décider d\'un retour','admin dc compta'],
   objectifs:['Consulter la performance commerciale','admin dg dc rc cz'],
   objectifEdit:['Fixer les objectifs','admin dg dc'],
-  reporting:['Rapports et exports','admin dg dc rc compta'],
+  reporting:['Rapports et exports','admin dg dc rc ac'],
   terrain:['Espace commercial terrain','com cz'],
   encaisserTerrain:['Encaisser sur le terrain','none'],
   distrib:['Espace distributeur','dist'],
@@ -1090,7 +1090,7 @@ const PAGES=[
  {id:'journal',t:'Journal d\'audit',ic:'shield',p:'audit',g:'Système'},
  {id:'aide',t:'Aide & guide',ic:'help',p:null,g:'Système'}
 ];
-const SALUT={admin:'Administrateur',dg:'DG',dc:'Directeur commercial',rc:'Responsable commercial',cz:'Chef de zone',rd:'Responsable dépôt',rl:'Responsable logistique',compta:'Comptable',caisse:'Caissier',gc:'Gestionnaire des consignes'};
+const SALUT={admin:'Administrateur',dg:'DG',dc:'Directeur commercial',rc:'Responsable commercial',cz:'Chef de zone',rd:'Responsable dépôt',rl:'Responsable logistique',compta:'Comptable',ac:'Assistant comptable',caisse:'Caissier',gc:'Gestionnaire des consignes'};
 const salut=()=>ME?(ME.role==='compta'&&/^comptable$/i.test((ME.nom||'').trim())?'Youssouf':(SALUT[ME.role]||ME.nom.split(' ')[0])):'';
 const pageOk=p=>(p.id!=='consignes'||consOn())&&(!p.p||(p.p==='__saisie'?saisieTiles().length>0:p.p==='__docs'?DOC_ESSENTIELS.some(docOk):can(p.p)));
 function homePage(){if(!ME)return'aide';const r=ME.role;if(r==='dg'&&L('order',o=>o.statut==='en attente').length)return'validations';if(r==='com'||r==='cz')return'terrain';if(r==='dist')return'distributeur';if(r==='ch')return'chauffeur';const f=PAGES.find(p=>p.p&&can(p.p));return f?f.id:'aide'}
@@ -1283,7 +1283,7 @@ function kpis(a,b){
   return{bonus:sum(r,z=>z.bonus||0),comptant:sum(pinv.filter(isC),f=>f.ttc),credit:sum(pinv.filter(f=>!isC(f)),f=>f.ttc),ca,packs:sum(r,z=>z.qty),marge:sum(r,z=>z.marge)-av,enc:encP,fact,rec:fact?encI/fact*100:null,rows:r};
 }
 const delta=(v,p)=>{if(!p)return v?'<em class="up">nouveau</em>':'';const d=(v-p)/Math.abs(p)*100;return`<em class="${d>=0?'up':'down'}">${d>=0?'▲':'▼'} ${PC(Math.abs(d))} vs période préc.</em>`};
-const finVue=()=>!!ME&&['admin','dg','compta','caisse'].includes(ME.role);
+const finVue=()=>!!ME&&['admin','dg','ac','caisse'].includes(ME.role);
 RENDER.tableau=()=>{
   if(!ST.dp)ST.dp='annee';const P=periode(),K=kpis(P.a,P.b),KP=kpis(P.pa,P.pb);const t=today();
   const caJ=kpis(t,t).ca,caM=kpis(t.slice(0,7)+'-01',t).ca,caA=kpis(t.slice(0,4)+'-01-01',t).ca;
@@ -2293,7 +2293,7 @@ const DOC_TYPES={
  cpt:['États de compte clients',()=>L('client',c=>c.statut!=='prospect').map(c=>({id:c.id,date:today(),num:c.code||'-',obj:c.nom,val:F(Math.max(0,clientSolde(c.id).solde))+' dû',dl:()=>pdfStatement(c.id)}))]
 };
 const DOC_PERM={fac:'commandes',cmd:'commandes',bl:'logistique',chg:'logistique',rec:'facturation',caisse:'facturation',av:'facturation',br:'stocks',tr:'stocks',bs:'stocks',inv:'stocks',ret:'retours',carb:'logistique',ent:'logistique',veh:'logistique',cpt:'facturation'};
-const docOk=k=>{try{return can(DOC_PERM[k])}catch(e){return true}};
+const docOk=k=>{try{return k==='fac'?(can('commandes')||can('facturation')):can(DOC_PERM[k])}catch(e){return true}};
 let DOC_ROWS=[];
 const DOC_ESSENTIELS=['fac','cmd','bl','rec','br','tr','inv','cpt'];
 RENDER.documents=()=>{const types=DOC_ESSENTIELS.filter(docOk);const k=types.includes(ST.dk)?ST.dk:types[0];if(!k)return'<div class="empty">Aucun document accessible.</div>';
