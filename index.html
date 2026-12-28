@@ -1053,7 +1053,7 @@ function notifications(){
   if(c.retours&&(can('retourControle')||can('retourDecision'))){const a=L('ret',r=>r.statut==='à contrôler'||r.statut==='à décider');if(a.length)n.push({t:'Retours',m:`${a.length} retour(s) à contrôler ou décider`,go:'retours',lvl:'warn'})}
   if(c.sync&&OUTBOX.length)n.push({t:'Hors connexion',m:`${OUTBOX.length} opération(s) en attente de synchronisation`,go:ME.role==='com'||ME.role==='cz'?'terrain':'commandes',lvl:'warn'});
   if(c.credit&&can('clients'))for(const cl of scopeClients()){if(cl.plafond>0){const s=clientSolde(cl.id).solde;if(s>cl.plafond)n.push({t:'Plafond dépassé',m:`${cl.nom} : solde ${F(s)} / plafond ${F(cl.plafond)}`,go:'clients',lvl:'warn'})}}
-  if(c.inactifs&&can('clients')){const a=clientsInactifs();if(a.length)n.push({t:'Clients inactifs',m:`${a.length} client(s) sans commande depuis ${cfg().inactifJours} jours`,go:'objectifs',lvl:'info'})}
+  if(c.inactifs&&can('clients')){const a=clientsInactifs();if(a.length)n.push({t:'Clients inactifs',m:`${a.length} client(s) sans commande depuis ${cfg().inactifJours} jours`,go:'clients',lvl:'info'})}
   if(c.flotte&&can('flotte'))for(const v of L('veh',v=>v.statut!=='hors service')){const g=vehVidange(v.id);if(g.etat==='en retard')n.push({t:'Vidange en retard',m:`${v.immat} : vidange prévue à ${N(g.prochKm)} km / le ${dfr(g.prochDate)} (compteur ${N(g.km)} km)`,go:'logistique',lvl:'crit'});else if(g.etat==='bientôt')n.push({t:'Vidange à prévoir',m:`${v.immat} : ${g.resteKm>0?'dans '+N(g.resteKm)+' km':''}${g.resteKm>0&&g.resteJ>=0?' ou ':''}${g.resteJ>=0?'avant le '+dfr(g.prochDate):''}`,go:'logistique',lvl:'warn'});
     if(v.conso){const k=vehConso(v.id,addMois(today(),-1),today());if(k.l100&&k.l100>v.conso*1.15)n.push({t:'Surconsommation',m:`${v.immat} : ${String(k.l100).replace('.',',')} L/100 km sur 30 jours (normal : ${String(v.conso).replace('.',',')})`,go:'logistique',lvl:'warn'})}}
   if(ME.role==='ch'){const a=L('deliv',d=>d.chauffeurId===ME.id&&['planifiée','chargée','en cours'].includes(d.statut));if(a.length)n.push({t:'Livraisons',m:`${a.length} livraison(s) à effectuer`,go:'chauffeur',lvl:'info'})}
@@ -1082,7 +1082,6 @@ const PAGES=[
  {id:'commandes',t:'Commandes & ventes',ic:'cart',p:'commandes',g:'Commercial'},
  {id:'clients',t:'Clients',ic:'users',p:'clients',g:'Commercial'},
  {id:'tarifs',t:'Tarifs & remises',ic:'tag',p:'tarifs',g:'Commercial'},
- {id:'objectifs',t:'Performance commerciale',ic:'chart',p:'objectifs',g:'Commercial'},
  {id:'produits',t:'Produits',ic:'drop',p:'produits',g:'Logistique'},
  {id:'stocks',t:'Stocks & dépôts',ic:'box',p:'stocks',g:'Logistique'},
  {id:'logistique',t:'Livraisons & véhicules',ic:'truck',p:'logistique',g:'Logistique'},
