@@ -1307,7 +1307,6 @@ RENDER.tableau=()=>{
    ${kpi('Taux de recouvrement',K.rec==null?'—':PC(K.rec),'sur les factures de la période')}
    ${kpi('Créances clients',F(creances),echues?`<b class="down">${F(echues)} échues</b>`:'aucune échue','')}
 `:''}
-   ${kpi('Commandes en attente',N(att.length),F(sum(att,o=>totals(o).ttc)))}
    ${kpi('Livraisons en cours',N(enc.length),N(sum(enc,d=>sum(d.lines,l=>l.prevu)))+' packs')}
    ${kpi('Stock disponible',N(stockTot)+' packs',rupt.length?`<b class="down">${rupt.length} alerte(s) de rupture</b>`:'aucune rupture')}
   </div>
