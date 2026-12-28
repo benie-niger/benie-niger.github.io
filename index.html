@@ -345,7 +345,7 @@ const PERM_DEF={
   retourDecision:['Décider d\'un retour','admin dc compta'],
   objectifs:['Consulter la performance commerciale','admin dg dc rc cz'],
   objectifEdit:['Fixer les objectifs','admin dg dc'],
-  reporting:['Rapports et exports','admin dg dc rc ac'],
+  reporting:['Rapports et exports','admin dg dc rc'],
   terrain:['Espace commercial terrain','com cz'],
   encaisserTerrain:['Encaisser sur le terrain','none'],
   distrib:['Espace distributeur','dist'],
@@ -2754,19 +2754,24 @@ async function supaLoad(){
   SRV_DOWN=false;MODE='db';resolveMe();snapSave();if(!REAL){$('#main').innerHTML=`<div class="pending"><img src="${LOGO}" alt=""><h1>Compte non rattaché</h1><p>Ce compte n'est associé à aucun profil actif. Contactez l'administrateur.</p><p>${btn('Se déconnecter','logout',{cls:'primary'})}</p></div>`;return}
   touch();render();toast(`Bienvenue, ${salut()} !`);clearInterval(POLL);POLL=setInterval(supaPoll,15000);
   productionAuto();clearInterval(window.PA_T);window.PA_T=setInterval(productionAuto,30*60000);
-  permsMigrate();
+  permsMigrate();permsMigrate3();
 }
 /* Mise à jour unique des droits (28/12/2026) : le comptable ne garde que la vente et le stock ; la comptabilité passe à l'assistant comptable */
 function permsMigrate(){try{
   if(!ME||ME.role!=='admin'||!S.cfg.main)return;const c=S.cfg.main;if((c.permsV||0)>=2)return;
   const p=clean(c.perms||{});
-  const ac=['facturation','facturer','encaisser','tresorerie','tresorerieGerer','avoir','reporting'];
+  const ac=['facturation','facturer','encaisser','tresorerie','tresorerieGerer','avoir'];
   const sansCompta=['facturation','facturer','encaisser','tresorerie','tresorerieGerer','avoir','reporting'];
   for(const k of Object.keys(PERM_DEF)){if(!p[k])p[k]=PERM_DEF[k][1].split(' ')}
   for(const k of sansCompta)p[k]=(p[k]||[]).filter(r=>r!=='compta');
   for(const k of ac)if(!p[k].includes('ac'))p[k].push('ac');
   for(const k of Object.keys(p))p[k]=p[k].filter(r=>r!=='ac'||ac.includes(k));
   saveCfg({perms:p,permsV:2}).then(()=>{toast('Droits mis à jour : comptable (vente et stock) / assistant comptable (comptabilité)')}).catch(()=>{});
+}catch(e){}}
+function permsMigrate3(){try{
+  if(!ME||ME.role!=='admin'||!S.cfg.main)return;const c=S.cfg.main;if((c.permsV||0)!==2)return;
+  const p=clean(c.perms||{});if(p.reporting)p.reporting=p.reporting.filter(r=>r!=='ac');
+  saveCfg({perms:p,permsV:3}).then(()=>{toast('Droits mis à jour : rapports retirés à l\'assistant comptable')}).catch(()=>{});
 }catch(e){}}
 function autoSim(){const m=modal('Première connexion : chargement de la simulation',`<p>La base est vide. L'application génère maintenant trois mois d'activité fictive (septembre → aujourd'hui) pour la démonstration : dépôts, produits, tarifs, clients, commandes, livraisons, factures, encaissements, consignes, retours.</p><p class="muted">Données marquées « simulation », supprimables en un clic dans Administration › Démo & tests.</p><div class="live" id="simP">Préparation…</div>`,{buttons:[{t:'Génération en cours…',cls:'ghost',act:()=>false}]});
   setTimeout(async()=>{try{const r=await runSimulation((msg,s)=>{const e=m.querySelector('#simP');if(e)e.textContent=msg})+'';}catch(e){const el=m.querySelector('#simP');if(el)el.textContent='Erreur : '+e.message;return}const el=m.querySelector('#simP');if(el)el.innerHTML='<b>Simulation chargée.</b> Vous pouvez fermer cette fenêtre.';m.querySelector('.mfoot').innerHTML='<button class="btn primary" data-close>Voir le tableau de bord</button>';PENDING_RENDER=true},400)}
