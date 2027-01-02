@@ -2208,7 +2208,6 @@ ACT.rapXls=()=>{const t=today();const w=ST.rw||(new Date(t+'T12:00:00').getDay()
 /* ----- Saisie des opérations (page unique) ----- */
 function saisieTiles(){if(!ME||ME.role==='cp')return[];const T=[
  ['Ventes','Saisir une vente','Vente au comptant ou à crédit : client, dépôt, nombre de packs pris (bonus calculé)','coin','t1',()=>can('commandeCreer'),()=>ME.role==='rc'?ACT.espVente():venteModal()],
- ['Ventes','Importer un fichier Sage / Gescom','Exportez les ventes depuis Sage en Excel : elles sont créées automatiquement, sans ressaisie','box','t2',()=>can('commandeCreer')&&!['dist','rc','com'].includes(ME.role),()=>ACT.importSage()],
  ['Trésorerie','Encaissement','Paiement reçu d\'un client sur une facture (comptant ou crédit), avec reçu','wallet','t2',()=>can('encaisser'),()=>payModal()],
  ['Recouvrement','Encaissement sur facture','Paiement reçu d\'un client en retard ou sur crédit, avec reçu','wallet','t2',()=>can('recouvrement')&&can('encaisser'),()=>payModal()],
  ['Trésorerie','Dépense','Enregistrer une dépense payée par la caisse ou la banque : salaires, carburant, fournitures, loyer…','wallet','t3',()=>can('tresorerieGerer'),()=>ACT.trsDepense()],
