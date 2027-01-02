@@ -1153,7 +1153,7 @@ const PAGES=[
 ];
 const SALUT={admin:'Administrateur',dg:'DG',dc:'Directeur commercial',rc:'Responsable commercial',cz:'Chef de zone',rd:'Responsable dépôt',rl:'Responsable logistique',compta:'Comptable',ac:'Assistant comptable',caisse:'Caissier',gc:'Gestionnaire des consignes'};
 const salut=()=>ME?(ME.role==='compta'&&/^comptable$/i.test((ME.nom||'').trim())?'Youssouf':(SALUT[ME.role]||ME.nom.split(' ')[0])):'';
-const pageOk=p=>(p.id!=='consignes'||consOn())&&(ME.role!=='rc'||p.id!=='commandes')&&(!p.p||(p.p==='__cp'?ME.role==='cp':p.p==='__rc'?ME.role==='rc':ME.role==='cp'?false:p.p==='__saisie'?saisieTiles().length>0:p.p==='__docs'?DOC_ESSENTIELS.some(docOk):can(p.p)));
+const pageOk=p=>(p.id!=='consignes'||consOn())&&(ME.role!=='rc'||['espventes','suividc','aide'].includes(p.id))&&(!p.p||(p.p==='__cp'?ME.role==='cp':p.p==='__rc'?ME.role==='rc':ME.role==='cp'?false:p.p==='__saisie'?saisieTiles().length>0:p.p==='__docs'?DOC_ESSENTIELS.some(docOk):can(p.p)));
 function homePage(){if(!ME)return'aide';const r=ME.role;if(r==='cp')return'usine';if(r==='rc')return'espventes';if(r==='dg'&&L('order',o=>o.statut==='en attente').length)return'validations';if(r==='com'||r==='cz')return'terrain';if(r==='dist')return'distributeur';if(r==='ch')return'chauffeur';const f=PAGES.find(p=>p.p&&can(p.p));return f?f.id:'aide'}
 
 function toast(m,t='ok'){const el=document.createElement('div');el.className='toast '+t;el.textContent=m;$('#toasts').appendChild(el);setTimeout(()=>el.classList.add('out'),t==='err'?6500:3500);setTimeout(()=>el.remove(),t==='err'?7000:4000)}
@@ -2839,7 +2839,7 @@ function espBons(D,a,b){const C=clientDC();if(!C)return'';const os=L('order',o=>
 ACT.espBon=d=>{const o=G('order',d.id);if(o)pdfBLCommande(o)};
 RENDER.espventes=()=>{const u=depotUsine(),D=depotDC();const [a,b]=espPeriode();
   if(!D)return'<div class="empty">Aucun client « Direction commerciale » relié à un dépôt. Contactez l\'administrateur.</div>';
-  return espTete('Stock du Département commercial : reçu de l\'usine, vendu, restant',espBtn('Saisir une vente','Client et nombre de packs','espVente','cart')+espBtn('Compter le stock du soir','Stock restant réel','espCompte','box'))+dcStockBloc(D,a,b)+espBons(D,a,b)+espVentes(D,a,b)};
+  return espTete('Stock du Département commercial : reçu de l\'usine, vendu, restant',espBtn('Saisir une vente','Client et nombre de packs','espVente','cart')+espBtn('Compter le stock du soir','Stock restant réel','espCompte','box'))+dcStockBloc(D,a,b)+espBons(D,a,b)};
 ACT.espCompte=()=>{const D=depotDC(),ps=prodsActifs();if(!D||!ps.length)return toast('Dépôt non paramétré.','err');
   modal('Stock restant du jour',`<p class="muted">Comptez ce qu'il reste et saisissez le nombre de packs par format. Le stock est corrigé s'il y a un écart.</p>${ps.map(p=>espQte(p,'attendu : '+N(stock(p.id,D).phys),stock(p.id,D).phys)).join('')}`,{buttons:[{t:'Annuler',cls:'ghost'},{t:'Enregistrer',cls:'primary',act:async w=>{const v=readForm(w);const c={};for(const p of ps)c[p.id]=v['q_'+p.id];const r=await inventaire(D,c,'Comptage du soir — Département commercial');toast(r.length?`Stock corrigé : ${r.length} écart(s)`:'Stock conforme, aucun écart')}}]})};
 
