@@ -386,6 +386,7 @@ const PERM_DEF={
   livraisonConfirmer:['Confirmer les quantités livrées','admin rl rd ch rc'],
   facturation:['Facturation et recouvrement (comptabilité)','admin dg ac caisse'],
   recouvrement:['Suivi du recouvrement des créances','admin dg ac'],
+  rapprochement:['Rapprochement Sage / logiciel (import de l\'état Sage, écarts)','admin dg compta'],
   facturer:['Émettre des factures','admin ac'],
   encaisser:['Enregistrer des encaissements (comptabilité)','admin ac caisse'],
   suiviDC:['Suivi de la Direction commerciale (reçu de l\'usine, ventes, objectif)','admin dg compta rc dc'],
@@ -1139,6 +1140,7 @@ const PAGES=[
  {id:'validations',t:'Commandes à traiter',ic:'shield',p:'commandeValider',g:'Pilotage'},
  {id:'saisie',t:'Saisie des opérations',ic:'plus',p:'__saisie',g:'Pilotage'},
  {id:'suividc',t:'Suivi des ventes',ic:'target',p:'suiviDC',g:'Pilotage'},
+ {id:'rapprochement',t:'Rapprochement',ic:'chart',p:'rapprochement',g:'Pilotage'},
  {id:'commandes',t:'Commandes & ventes',ic:'cart',p:'commandes',g:'Commercial'},
  {id:'clients',t:'Clients',ic:'users',p:'clients',g:'Commercial'},
  {id:'tarifs',t:'Tarifs & remises',ic:'tag',p:'tarifs',g:'Commercial'},
@@ -2114,6 +2116,95 @@ ACT.importSage=()=>{
     $m('#iSageM').querySelectorAll('[data-col]').forEach(s=>s.onchange=()=>{S.M[s.dataset.col]=+s.value;analyse()});analyse()};
 };
 
+/* ----- Rapprochement Sage / logiciel (Youssouf, Hassane, Zidane) ----- */
+const sgN=s=>String(s==null?'':s).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+const sgNum=s=>{if(typeof s==='number')return s;const v=parseFloat(String(s==null?'':s).replace(/[\s\u00a0\u202f]/g,'').replace(',','.'));return isNaN(v)?0:v};
+const sgDate=s=>{const m=/(\d{2})\/(\d{2})\/(\d{2,4})/.exec(s);if(!m)return'';return`${m[3].length===2?'20'+m[3]:m[3]}-${m[2]}-${m[1]}`};
+function sgParseText(txt){const lines=String(txt).split(/\n/).map(l=>l.replace(/[\u00a0\u202f]/g,' ').replace(/\s+/g,' ').trim()).filter(Boolean);
+  const re=/^(\d{6,})\s+(.+?)\s+(-?\d[\d ]*?)\s+(-?\d{1,3},\d{2})\s+(\d+)\s+(-?\d[\d ]*?)\s+(-?\d{1,3},\d{2})\s+(-?\d{1,3},\d{2})$/;
+  const rows=[];let total=null;
+  for(const l of lines){const m=re.exec(l);if(m)rows.push({code:m[1],nom:m[2],ca:sgNum(m[3]),docs:+m[5],marge:sgNum(m[6])});
+    else{const t=/^Total g[ée]n[ée]ral\s+(-?\d[\d ]*?)\s+(-?\d{1,3},\d{2})\s+(\d+)/i.exec(l);if(t)total={ca:sgNum(t[1]),docs:+t[3]}}}
+  const ds=[];for(const l of lines){if(/tirage/i.test(l))continue;for(const m of l.matchAll(/\d{2}\/\d{2}\/\d{2,4}/g))ds.push(sgDate(m[0]))}
+  return{rows,total,du:ds[0]||'',au:ds[1]||ds[0]||''}}
+function sgParseAoa(aoa){let hi=-1;for(let i=0;i<Math.min(aoa.length,60);i++)if((aoa[i]||[]).some(c=>/ca net/.test(sgN(c)))){hi=i;break}
+  const out={rows:[],total:null,du:'',au:''};if(hi<0)return out;const H=aoa[hi].map(sgN);const ix=f=>H.findIndex(f);
+  const ic=ix(h=>/numero|code/.test(h)),ia=ix(h=>/ca net/.test(h)),idc=ix(h=>/nbre|^doc/.test(h)),im=ix(h=>h==='marge'),inm=ix((h,i)=>/intitule|nom|client/.test(h)&&i!==ic);
+  if(ia<0)return out;
+  for(let i=hi+1;i<aoa.length;i++){const r=aoa[i]||[];const code=String(r[ic>=0?ic:0]==null?'':r[ic>=0?ic:0]).trim(),nom=String(r[inm>=0?inm:1]==null?'':r[inm>=0?inm:1]).trim();
+    if(/total/.test(sgN(code+' '+nom))){out.total={ca:sgNum(r[ia]),docs:idc>=0?sgNum(r[idc]):0};continue}
+    if(!/\d{4,}/.test(code)||!nom)continue;out.rows.push({code,nom,ca:sgNum(r[ia]),docs:idc>=0?sgNum(r[idc]):0,marge:im>=0?sgNum(r[im]):0})}
+  const ds=[];for(let i=0;i<Math.min(aoa.length,hi+1);i++)for(const c of aoa[i]||[]){if(c instanceof Date)ds.push(fmtD(c));else if(typeof c==='string'&&!/tirage/i.test(c)){for(const m of c.matchAll(/\d{2}\/\d{2}\/\d{2,4}/g))ds.push(sgDate(m[0]))}}
+  out.du=ds[0]||'';out.au=ds[1]||ds[0]||'';return out}
+let _pdfjsP=null;
+function sgLoadPdfJs(){if(window.pdfjsLib)return Promise.resolve();if(_pdfjsP)return _pdfjsP;const base='https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/';
+  _pdfjsP=new Promise((ok,ko)=>{const s=document.createElement('script');s.src=base+'pdf.min.js';s.onload=()=>{try{pdfjsLib.GlobalWorkerOptions.workerSrc=URL.createObjectURL(new Blob([`importScripts("${base}pdf.worker.min.js")`],{type:'text/javascript'}));ok()}catch(e){_pdfjsP=null;ko(e)}};s.onerror=()=>{_pdfjsP=null;ko(new Error('pdfjs'))};document.head.appendChild(s)});return _pdfjsP}
+async function sgPdfText(file){await sgLoadPdfJs();const pdf=await pdfjsLib.getDocument({data:await file.arrayBuffer()}).promise;let out='';
+  for(let i=1;i<=pdf.numPages;i++){const tc=await(await pdf.getPage(i)).getTextContent();const rows=[];
+    for(const it of tc.items){if(!it.str||!it.str.trim())continue;const y=Math.round(it.transform[5]);let r=rows.find(r=>Math.abs(r.y-y)<=2);if(!r){r={y,it:[]};rows.push(r)}r.it.push({x:it.transform[4],s:it.str})}
+    rows.sort((a,b)=>b.y-a.y);for(const r of rows){r.it.sort((a,b)=>a.x-b.x);out+=r.it.map(z=>z.s).join(' ')+'\n'}}return out}
+const monOf=d=>{const w=(new Date(d+'T12:00:00').getDay()+6)%7;return addDays(d,-w)};
+const sgClientOf=(code,nom)=>{const cl=L('client');return cl.find(c=>c.codeSage&&c.codeSage===code)||cl.find(c=>sgN(c.nom)===sgN(nom))||null};
+ACT.sageImport=()=>{if(!can('rapprochement'))return toast('Droit insuffisant.','err');const S={};
+  const m=modal('Importer l\'état Sage du jour',`<p>Choisissez l'état Sage <b>« Statistiques clients — Palmarès des plus fortes ventes »</b> du jour (PDF ou Excel). Vérifiez l'aperçu, puis enregistrez.</p><label class="fld full"><span>Fichier (.pdf, .xlsx, .xls, .csv)</span><input type="file" id="sgF" accept=".pdf,.xlsx,.xls,.csv"></label><div id="sgR"></div>`,{wide:1,buttons:[{t:'Fermer',cls:'ghost'},{t:'Enregistrer l\'état',cls:'primary',act:async w=>{
+    if(!S.rows||!S.rows.length)fail('Choisissez d\'abord un fichier lisible.');const du=w.querySelector('#sgDu').value,au=w.querySelector('#sgAu').value;if(!du||!au||au<du)fail('Vérifiez la période de l\'état.');
+    const id='sg_'+du+'_'+au,old=G('tresor',id);const rec={...(old?clean(old):{}),id,type:'sage',du,au,date:au,lines:S.rows,total:S.total||null,fichier:S.name||'',par:meName(),ts:nowIso()};
+    await put('tresor',rec);await audit('État Sage importé',`${dfr(du)}${au!==du?' → '+dfr(au):''} — ${S.rows.length} client(s) — CA HT ${F(sum(S.rows,r=>r.ca))}${old?' (remplace l\'import précédent)':''}`,id);toast(old?'État Sage remplacé':'État Sage enregistré')}}]});
+  const R=m.querySelector('#sgR');
+  m.querySelector('#sgF').onchange=async e=>{const f=e.target.files[0];if(!f)return;R.innerHTML='<p class="muted">Lecture du fichier…</p>';
+    try{let p;if(/\.pdf$/i.test(f.name))p=sgParseText(await sgPdfText(f));else{if(!window.XLSX)throw new Error('xlsx');const wb=XLSX.read(await f.arrayBuffer(),{cellDates:true});p=sgParseAoa(XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{header:1,defval:'',raw:true}))}
+      Object.assign(S,p,{name:f.name});
+      if(!p.rows.length){R.innerHTML='<div class="note warn">Aucune ligne client reconnue. Vérifiez que c\'est bien l\'état « Statistiques clients — Palmarès plus fortes ventes ».</div>';return}
+      const tot=sum(p.rows,r=>r.ca);const ok=!p.total||Math.abs(p.total.ca-tot)<1;
+      const dup=p.du&&p.au&&G('tresor','sg_'+p.du+'_'+p.au);
+      R.innerHTML=`<div class="grid-form"><label class="fld"><span>Du</span><input type="date" id="sgDu" value="${x(p.du)}"></label><label class="fld"><span>Au</span><input type="date" id="sgAu" value="${x(p.au)}"></label></div>
+      <div class="note ${ok?'':'warn'}">${N(p.rows.length)} client(s) · CA net HT <b>${F(tot)}</b>${p.total?(ok?' · conforme au total général de l\'état':' · ATTENTION : le total général de l\'état est '+F(p.total.ca)):''}</div>${dup?'<div class="note warn">Un état existe déjà pour cette période : il sera remplacé.</div>':''}
+      ${table([{t:'Code Sage',f:r=>x(r.code)},{t:'Client',f:r=>`<b>${x(r.nom)}</b>`},{t:'CA net HT',n:1,f:r=>F(r.ca)},{t:'Pièces',n:1,f:r=>N(r.docs)},{t:'Dans le logiciel',f:r=>sgClientOf(r.code,r.nom)?'<span class="bdg green">reconnu</span>':'<span class="bdg amber">à relier</span>'}],p.rows,{empty:''})}`;
+    }catch(er){R.innerHTML='<div class="note warn">Fichier illisible ou module de lecture indisponible (connexion internet nécessaire pour le PDF). Réessayez, ou exportez l\'état en Excel.</div>'}}};
+ACT.sageMap=d=>{const c0=L('client').sort((a,b)=>a.nom.localeCompare(b.nom));modal('Relier un client Sage',form([{k:'client',l:'Client du logiciel correspondant au code '+d.id,type:'select',o:c0.map(c=>[c.id,c.nom]),empty:'Choisir',req:1}],{}),{buttons:[{t:'Annuler',cls:'ghost'},{t:'Relier',cls:'primary',act:async w=>{const v=readForm(w);const c=G('client',v.client);if(!c)fail('Choisissez un client.');await put('client',{...clean(c),codeSage:d.id});await audit('Client relié à Sage',`${c.nom} = code ${d.id}`,c.id);toast('Client relié')}}]})};
+function rapData(a,b){const usine=depotUsine(),D=depotDC();const partie=dep=>usine&&dep===usine.id?'Hassane (usine)':D&&dep===D?'Zidane (Département commercial)':dName(dep);
+  const imps=L('tresor',t=>t.type==='sage'&&t.du>=a&&t.au<=b);const sg={};
+  for(const im of imps)for(const r of im.lines){const z=sg[r.code]=sg[r.code]||{code:r.code,nom:r.nom,ca:0,docs:0};z.ca+=r.ca;z.docs+=r.docs}
+  const fs=L('invoice',f=>f.nature==='produits'&&f.statut!=='annulée'&&f.date>=a&&f.date<=b);const er={};
+  for(const f of fs){const z=er[f.client]=er[f.client]||{id:f.client,ca:0,docs:0,dep:{}};z.ca+=f.ht||0;z.docs++;z.dep[f.depot]=(z.dep[f.depot]||0)+1}
+  const lignes=[],used=new Set();
+  for(const s of Object.values(sg)){const c=sgClientOf(s.code,s.nom);const e=c?er[c.id]:null;if(e)used.add(c.id);lignes.push({code:s.code,nom:s.nom,client:c,sage:s,erp:e})}
+  for(const e of Object.values(er))if(!used.has(e.id)){const c=G('client',e.id)||{};lignes.push({code:c.codeSage||'',nom:c.nom||'—',client:c,sage:null,erp:e})}
+  for(const l of lignes){const s=l.sage,e=l.erp;l.partie=e?partie(Object.entries(e.dep).sort((p,q)=>q[1]-p[1])[0][0]):'';l.ecart=(s?s.ca:0)-(e?e.ca:0);
+    if(!s)l.origine=`Vente saisie par ${l.partie} dans le logiciel mais absente de Sage : Youssouf n'a pas saisi la pièce dans Sage (ou l'état du jour n'est pas importé).`;
+    else if(!e)l.origine=l.client&&l.client.id?'Vente présente dans Sage mais non saisie dans le logiciel : saisie manquante chez Hassane ou Zidane.':'Client Sage non relié à une fiche du logiciel : reliez-le ou créez la fiche.';
+    else if(Math.abs(l.ecart)<1)l.origine='';
+    else if(s.docs!==e.docs)l.origine=s.docs>e.docs?`Sage compte ${N(s.docs-e.docs)} pièce(s) de plus : pièce non saisie par ${l.partie}.`:`Le logiciel compte ${N(e.docs-s.docs)} pièce(s) de plus : pièce non saisie dans Sage par Youssouf.`;
+    else l.origine=l.ecart>0?`Même nombre de pièces, Sage plus élevé de ${F(l.ecart)} : quantité ou prix inférieur saisi par ${l.partie}.`:`Même nombre de pièces, le logiciel est plus élevé de ${F(-l.ecart)} : montant ou remise différent dans Sage (Youssouf).`;
+    l.ko=!!l.origine}
+  lignes.sort((p,q)=>(q.ko-p.ko)||Math.abs(q.ecart)-Math.abs(p.ecart));
+  const jours=[];for(let d=a;d<=b;d=addDays(d,1)){const imp=imps.some(t=>t.du<=d&&t.au>=d);const sd=sum(imps.filter(t=>t.du===d&&t.au===d),t=>sum(t.lines,r=>r.ca));const ed=sum(fs.filter(f=>f.date===d),f=>f.ht||0);const nf=fs.filter(f=>f.date===d).length;
+    let o='';if(ed>0&&!imp)o='État Sage du jour non importé (Youssouf).';else if(imp&&sd>0&&ed===0)o='Rien saisi dans le logiciel ce jour-là (Hassane / Zidane).';else if(imp&&Math.abs(sd-ed)>=1&&nf)o='Écart du jour : voir le détail par client.';
+    jours.push({d,id:d,imp,sage:sd,erp:ed,nf,ecart:sd-ed,origine:o})}
+  const stock=[];if(usine&&D){const U=espChiffres(usine.id,a,b),C=espChiffres(D,a,b);const adj=dep=>{const r={};for(const m of L('smove',m=>m.depot===dep&&!m._hl&&m.type==='Ajustement inventaire'&&m.date>=a&&m.date<=b))r[m.prod]=(r[m.prod]||0)+m.qty;return r};const aU=adj(usine.id),aD=adj(D);
+    for(const p of prodsActifs()){const u=U.lignes.find(z=>z.id===p.id)||{},c=C.lignes.find(z=>z.id===p.id)||{};const z={id:p.id,prod:u.entree||0,livDC:u.dc||0,recDC:c.entree||0,venU:u.clients||0,venD:c.clients||0,aU:aU[p.id]||0,aD:aD[p.id]||0};const n=[];
+      if(z.livDC!==z.recDC)n.push(`Livraison usine → Département commercial (${N(z.livDC)}) différente de la réception (${N(z.recDC)}) : Hassane / Zidane.`);
+      if(z.aU)n.push(`Inventaire Hassane : ${z.aU<0?'manque':'excédent'} de ${N(Math.abs(z.aU))} packs (perte, casse ou vente non saisie).`);
+      if(z.aD)n.push(`Inventaire Zidane : ${z.aD<0?'manque':'excédent'} de ${N(Math.abs(z.aD))} packs (perte, casse ou vente non saisie).`);
+      z.origine=n.join(' ');z.ko=n.length>0;stock.push(z)}}
+  const nEc=lignes.filter(l=>l.ko).length+jours.filter(j=>j.origine).length+stock.filter(z=>z.ko).length;
+  return{a,b,imps,lignes,jours,stock,nEc,sageTot:sum(Object.values(sg),z=>z.ca),erpTot:sum(fs,f=>f.ht||0)}}
+RENDER.rapprochement=()=>{const t=today();const dim=new Date(t+'T12:00:00').getDay()===0;const w=ST.rw||(dim?monOf(t):addDays(monOf(t),-7));const a=w,b=addDays(w,6);const D=rapData(a,b);const fut=b>t;
+  return`<section class="head"><div><h1>Rapprochement hebdomadaire</h1><p class="muted">Comparaison automatique entre l'état Sage de Youssouf et les saisies de Hassane (usine) et de Zidane (Département commercial). Le bilan de la semaine est calculé à chaque ouverture ; il est à lire le dimanche soir.</p></div><div class="actions">${can('rapprochement')?btn('Importer l\'état Sage','sageImport',{cls:'primary',i:'plus'}):''}${btn('Excel','rapXls',{cls:'ghost',i:'dl'})}</div></section>
+  <div class="filters">${btn('‹ Semaine précédente','rapPrev',{cls:'ghost'})}<b>Du ${dfr(a)} au ${dfr(b)}</b>${btn('Semaine suivante ›','rapNext',{cls:'ghost'})}</div>
+  <div class="kpis small">${kpi('Écarts à expliquer',N(D.nEc),D.nEc?'à traiter':'semaine conforme',D.nEc?'alert':'')}${kpi('CA HT Sage',F(D.sageTot),D.imps.length+' état(s) importé(s)')}${kpi('CA HT logiciel',F(D.erpTot),'saisies Hassane + Zidane')}${kpi('Différence',F(D.sageTot-D.erpTot))}</div>
+  ${D.imps.length?'':'<div class="note warn">Aucun état Sage importé pour cette semaine : Youssouf doit importer l\'état de chaque jour (« Importer l\'état Sage »).</div>'}${fut?'<div class="note">Semaine en cours : le bilan sera complet dimanche soir.</div>':''}
+  <div class="card"><h3>Jour par jour</h3>${table([{t:'Jour',f:j=>dfr(j.d)},{t:'État Sage',f:j=>j.imp?'<span class="bdg green">importé</span>':'<span class="bdg amber">non importé</span>'},{t:'CA Sage',n:1,f:j=>F(j.sage)},{t:'CA logiciel',n:1,f:j=>F(j.erp)},{t:'Écart',n:1,f:j=>F(j.ecart)},{t:'Origine probable',f:j=>x(j.origine)||'—'}],D.jours,{empty:''})}</div>
+  <div class="card"><h3>Par client</h3>${table([{t:'Client',f:l=>`<b>${x(l.nom)}</b>${l.code?'<br><small class="muted">Sage '+x(l.code)+'</small>':''}`},{t:'Sage (HT)',n:1,f:l=>l.sage?F(l.sage.ca)+'<br><small class="muted">'+N(l.sage.docs)+' pièce(s)</small>':'—'},{t:'Logiciel (HT)',n:1,f:l=>l.erp?F(l.erp.ca)+'<br><small class="muted">'+N(l.erp.docs)+' pièce(s)</small>':'—'},{t:'Écart',n:1,f:l=>l.ko?`<b class="up">${F(l.ecart)}</b>`:'<span class="bdg green">conforme</span>'},{t:'Origine probable',f:l=>x(l.origine)||'—'},{t:'',f:l=>l.sage&&!l.client?btn('Relier','sageMap',{cls:'sm ghost',id:l.code}):''}],D.lignes,{empty:'Aucune vente sur cette semaine.'})}</div>
+  <div class="card"><h3>Inventaire des stocks : usine, Département commercial</h3>${table([{t:'Format',f:z=>`<b>${x(pName(z.id))}</b>`},{t:'Produit (Hassane)',n:1,f:z=>N(z.prod)},{t:'Livré au Dépt com.',n:1,f:z=>N(z.livDC)},{t:'Reçu Dépt com.',n:1,f:z=>N(z.recDC)},{t:'Vendu usine',n:1,f:z=>N(z.venU)},{t:'Vendu Dépt com.',n:1,f:z=>N(z.venD)},{t:'Écart inventaire',n:1,f:z=>N(z.aU+z.aD)},{t:'Origine probable',f:z=>x(z.origine)||'—'}],D.stock,{empty:'Dépôts usine / Département commercial non paramétrés.'})}</div>
+  <p class="muted small">Limite : l'état Sage « Palmarès » donne le chiffre d'affaires et le nombre de pièces par client, pas les quantités de packs ni le stock. Le rapprochement porte donc sur les ventes ; les stocks sont comparés entre Hassane et Zidane.</p>`};
+ACT.rapPrev=()=>{const t=today();const w=ST.rw||(new Date(t+'T12:00:00').getDay()===0?monOf(t):addDays(monOf(t),-7));ST.rw=addDays(w,-7);render()};
+ACT.rapNext=()=>{const t=today();const w=ST.rw||(new Date(t+'T12:00:00').getDay()===0?monOf(t):addDays(monOf(t),-7));ST.rw=addDays(w,7);render()};
+ACT.rapXls=()=>{const t=today();const w=ST.rw||(new Date(t+'T12:00:00').getDay()===0?monOf(t):addDays(monOf(t),-7));const D=rapData(w,addDays(w,6));
+  xlsxSave(`Rapprochement_${w}.xlsx`,[{name:'Par client',title:'Rapprochement du '+dfr(w),head:['Code Sage','Client','CA Sage','Pièces Sage','CA logiciel','Pièces logiciel','Écart','Origine probable'],rows:D.lignes.map(l=>[l.code,l.nom,l.sage?l.sage.ca:0,l.sage?l.sage.docs:0,l.erp?l.erp.ca:0,l.erp?l.erp.docs:0,l.ecart,l.origine])},
+    {name:'Par jour',title:'Par jour',head:['Jour','État Sage importé','CA Sage','CA logiciel','Écart','Origine probable'],rows:D.jours.map(j=>[dfr(j.d),j.imp?'oui':'non',j.sage,j.erp,j.ecart,j.origine])},
+    {name:'Stocks',title:'Stocks',head:['Format','Produit','Livré Dépt com.','Reçu Dépt com.','Vendu usine','Vendu Dépt com.','Écart inventaire usine','Écart inventaire Dépt com.','Origine probable'],rows:D.stock.map(z=>[pName(z.id),z.prod,z.livDC,z.recDC,z.venU,z.venD,z.aU,z.aD,z.origine])}])};
+
 /* ----- Saisie des opérations (page unique) ----- */
 function saisieTiles(){if(!ME||ME.role==='cp')return[];const T=[
  ['Ventes','Saisir une vente','Vente au comptant ou à crédit : client, dépôt, nombre de packs pris (bonus calculé)','coin','t1',()=>can('commandeCreer'),()=>ME.role==='rc'?ACT.espVente():venteModal()],
@@ -2123,6 +2214,7 @@ function saisieTiles(){if(!ME||ME.role==='cp')return[];const T=[
  ['Trésorerie','Dépense','Enregistrer une dépense payée par la caisse ou la banque : salaires, carburant, fournitures, loyer…','wallet','t3',()=>can('tresorerieGerer'),()=>ACT.trsDepense()],
  ['Trésorerie','Versement en banque','Argent de la caisse déposé à la banque (ou retrait, virement)','bank','t1',()=>can('tresorerieGerer'),()=>ACT.trsTransfert()],
  ['Trésorerie','Arrêté de caisse','Arrêter les recettes de la journée : compter la caisse et constater l\'écart','clock','t3',()=>can('tresorerieGerer'),()=>ACT.trsArrete()],
+ ['Ventes','Importer l\'état Sage du jour','Palmarès des ventes par client (PDF ou Excel) : sert au rapprochement hebdomadaire','doc','t4',()=>can('rapprochement'),()=>ACT.sageImport()],
  ['Ventes','Nouveau client','Créer la fiche d\'un nouveau client','users','t3',()=>can('clientsEdit'),()=>ME.role==='com'||ME.role==='cz'?ACT.tProspect():ACT.editClient({})],
  ['Stocks','Entrée de stock (usine)','Packs reçus de l\'usine dans un dépôt','box','t1',()=>can('stockMvt'),()=>ACT.recep()],
  ['Stocks','Transfert entre dépôts','Packs envoyés d\'un dépôt à un autre','truck','t2',()=>can('transfert'),()=>ACT.newTransf()],
