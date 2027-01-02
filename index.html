@@ -2114,8 +2114,8 @@ ACT.importSage=()=>{
 
 /* ----- Saisie des opérations (page unique) ----- */
 function saisieTiles(){if(!ME||ME.role==='cp')return[];const T=[
- ['Ventes','Saisir une vente','Vente au comptant ou à crédit : client, dépôt, nombre de packs pris (bonus calculé)','coin','t1',()=>can('commandeCreer'),()=>venteModal()],
- ['Ventes','Importer un fichier Sage / Gescom','Exportez les ventes depuis Sage en Excel : elles sont créées automatiquement, sans ressaisie','box','t2',()=>can('commandeCreer')&&ME.role!=='dist',()=>ACT.importSage()],
+ ['Ventes','Saisir une vente','Vente au comptant ou à crédit : client, dépôt, nombre de packs pris (bonus calculé)','coin','t1',()=>can('commandeCreer'),()=>ME.role==='rc'?ACT.espVente():venteModal()],
+ ['Ventes','Importer un fichier Sage / Gescom','Exportez les ventes depuis Sage en Excel : elles sont créées automatiquement, sans ressaisie','box','t2',()=>can('commandeCreer')&&!['dist','rc','com'].includes(ME.role),()=>ACT.importSage()],
  ['Trésorerie','Encaissement','Paiement reçu d\'un client sur une facture (comptant ou crédit), avec reçu','wallet','t2',()=>can('encaisser'),()=>payModal()],
  ['Recouvrement','Encaissement sur facture','Paiement reçu d\'un client en retard ou sur crédit, avec reçu','wallet','t2',()=>can('recouvrement')&&can('encaisser'),()=>payModal()],
  ['Trésorerie','Dépense','Enregistrer une dépense payée par la caisse ou la banque : salaires, carburant, fournitures, loyer…','wallet','t3',()=>can('tresorerieGerer'),()=>ACT.trsDepense()],
@@ -2825,7 +2825,7 @@ function espVentes(dep,a,b){const os=L('order',o=>o.depot===dep&&o.statut!=='bro
 const espTete=(sous,boutons)=>`<section class="head"><div><h1>Bonjour ${x((ME.nom||'').split(' ')[0])}</h1><p class="muted">${x(sous)}</p></div></section>${online()?'':netBar()}<div class="espb">${boutons}</div>${tabs('esp',ESP_PER)}`;
 const espBtn=(t,s,act,ic)=>`<button class="espbtn" data-act="${act}">${ico(ic,30)}<span><b>${x(t)}</b><small>${x(s)}</small></span></button>`;
 RENDER.usine=()=>{const u=depotUsine();if(!u)return'<div class="empty">Aucun dépôt usine n\'est paramétré. Contactez l\'administrateur.</div>';const [a,b]=espPeriode();
-  return espTete('Gestion des stocks et ventes de l\'usine',espBtn('Production du jour','Packs fabriqués','espProd','drop')+espBtn('Vente à un client','Packs vendus et livrés','espVente','cart')+(clientDC()?espBtn('Livraison au Département commercial','Packs remis à la Direction commerciale','espDC','truck'):''))+espBloc('Usine',u.id,a,b)+espVentes(u.id,a,b)};
+  return espTete('Gestion des stocks et ventes de l\'usine',espBtn('Production du jour','Packs fabriqués','espProd','drop')+espBtn('Vente à un client','Packs vendus et livrés','espVente','cart')+espBtn('Importer un fichier','Ventes exportées de Sage / Gescom (Excel ou CSV)','importSage','box')+(clientDC()?espBtn('Livraison au Département commercial','Packs remis à la Direction commerciale','espDC','truck'):''))+espBloc('Usine',u.id,a,b)+espVentes(u.id,a,b)};
 const stockAt=(p,dep,d)=>sum(L('smove',m=>m.prod===p&&m.depot===dep&&!m._hl&&m.date<=d),m=>m.qty);
 function dcStockBloc(dep,a,b){const k=espChiffres(dep,a,b),t=k.t;const rest=z=>sum(prodsActifs(),p=>stockAt(p.id,dep,z));
   const lignes=k.lignes.map(z=>({...z,rest:stockAt(z.id,dep,b)}));
