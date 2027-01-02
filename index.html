@@ -1155,7 +1155,7 @@ const PAGES=[
 ];
 const SALUT={admin:'Administrateur',dg:'DG',dc:'Directeur commercial',rc:'Responsable commercial',cz:'Chef de zone',rd:'Responsable dépôt',rl:'Responsable logistique',compta:'Comptable',ac:'Assistant comptable',caisse:'Caissier',gc:'Gestionnaire des consignes'};
 const salut=()=>ME?(ME.role==='compta'&&/^comptable$/i.test((ME.nom||'').trim())?'Youssouf':(SALUT[ME.role]||ME.nom.split(' ')[0])):'';
-const pageOk=p=>(p.id!=='consignes'||consOn())&&(ME.role!=='rc'||['espventes','suividc','aide'].includes(p.id))&&(!p.p||(p.p==='__cp'?ME.role==='cp':p.p==='__rc'?ME.role==='rc':ME.role==='cp'?false:p.p==='__saisie'?saisieTiles().length>0:p.p==='__docs'?DOC_ESSENTIELS.some(docOk):can(p.p)));
+const pageOk=p=>(p.id!=='consignes'||consOn())&&(ME.role!=='rc'||['espventes','suividc','documents','aide'].includes(p.id))&&(!p.p||(p.p==='__docs'&&ME.role==='cp'?DOC_ESSENTIELS.some(docOk):p.p==='__cp'?ME.role==='cp':p.p==='__rc'?ME.role==='rc':ME.role==='cp'?false:p.p==='__saisie'?saisieTiles().length>0:p.p==='__docs'?DOC_ESSENTIELS.some(docOk):can(p.p)));
 function homePage(){if(!ME)return'aide';const r=ME.role;if(r==='cp')return'usine';if(r==='rc')return'espventes';if(r==='dg'&&L('order',o=>o.statut==='en attente').length)return'validations';if(r==='com'||r==='cz')return'terrain';if(r==='dist')return'distributeur';if(r==='ch')return'chauffeur';const f=PAGES.find(p=>p.p&&can(p.p));return f?f.id:'aide'}
 
 function toast(m,t='ok'){const el=document.createElement('div');el.className='toast '+t;el.textContent=m;$('#toasts').appendChild(el);setTimeout(()=>el.classList.add('out'),t==='err'?6500:3500);setTimeout(()=>el.remove(),t==='err'?7000:4000)}
@@ -2357,17 +2357,17 @@ function pdfCaisse(date){const ps=L('pay',p=>p.date===date&&p.type!=='imputation
 
 /* ----- Centre des documents ----- */
 const DOC_TYPES={
- fac:['Factures',a=>L('invoice',f=>f.statut!=='annulée').map(f=>({id:f.id,date:f.date,num:f.num,obj:cName(f.client),val:F(f.ttc),dl:()=>f.nature==='emballages'?pdfInvoiceEmb(f):pdfInvoice(f)}))],
+ fac:['Factures',a=>L('invoice',f=>f.statut!=='annulée').map(f=>({id:f.id,date:f.date,num:f.num,obj:cName(f.client),val:F(f.ttc),dep:f.depot,dc:versDC(f),dl:()=>f.nature==='emballages'?pdfInvoiceEmb(f):pdfInvoice(f)}))],
  cmd:['Bons de commande',()=>L('order',o=>!o._hl).map(o=>({id:o.id,date:o.date,num:o.num,obj:cName(o.client),val:F(totals(o).ttc),dl:()=>pdfOrder(o)}))],
- bl:['Bons de livraison',()=>L('deliv',d=>d.statut!=='annulée').map(d=>({id:d.id,date:d.date,num:d.num,obj:(d.orders||[]).map(id=>cName((G('order',id)||{}).client)).join(', '),val:N(sum(d.lines,l=>l.livre??l.prevu))+' packs',dl:()=>pdfDelivNotes(d)}))],
+ bl:['Bons de livraison',()=>L('deliv',d=>d.statut!=='annulée').map(d=>({id:d.id,date:d.date,num:d.num,obj:(d.orders||[]).map(id=>cName((G('order',id)||{}).client)).join(', '),val:N(sum(d.lines,l=>l.livre??l.prevu))+' packs',dep:d.depot,dc:(d.orders||[]).some(id=>versDC(G('order',id)||{})),dl:()=>pdfDelivNotes(d)}))],
  chg:['Bons de chargement',()=>L('deliv',d=>d.statut!=='annulée'&&d.type!=='enlèvement').map(d=>({id:d.id,date:d.date,num:d.num,obj:(G('veh',d.veh)||{}).immat||dName(d.depot),val:N(sum(d.lines,l=>l.prevu))+' packs',dl:()=>pdfLoading(d)}))],
  rec:['Reçus de paiement',()=>L('pay',p=>p.type!=='imputation').map(p=>({id:p.id,date:p.date,num:p.num||'-',obj:cName(p.client),val:F(p.montant),dl:()=>pdfRecu(p)}))],
  caisse:['Brouillards de caisse (par jour)',()=>[...new Set(L('pay',p=>p.type!=='imputation').map(p=>p.date))].map(d=>({id:d,date:d,num:'CAISSE-'+d.replace(/-/g,''),obj:'Encaissements de la journée',val:F(sum(L('pay',p=>p.date===d&&p.type!=='imputation'),p=>p.type==='remboursement'?-p.montant:p.montant)),dl:()=>pdfCaisse(d)}))],
  av:['Avoirs',()=>L('avoir').map(a=>({id:a.id,date:a.date,num:a.num,obj:cName(a.client),val:F(a.montant),dl:()=>pdfAvoir(a)}))],
- br:['Bons de réception en stock',()=>recGroupes().map(g=>({id:g.id,date:g.date,num:g.num,obj:dName(g.depot)+(g.lot?' - lot '+g.lot:''),val:N(g.packs)+' packs',dl:()=>pdfReception(g)}))],
+ br:['Bons de réception en stock',()=>recGroupes().map(g=>({id:g.id,date:g.date,num:g.num,obj:dName(g.depot)+(g.lot?' - lot '+g.lot:''),val:N(g.packs)+' packs',dep:g.depot,dl:()=>pdfReception(g)}))],
  tr:['Bons de transfert',()=>L('transf').map(t=>({id:t.id,date:t.date,num:t.num,obj:`${dName(t.de)} -> ${dName(t.vers)}`,val:N(sum(t.lines,l=>l.qty))+' packs',dl:()=>pdfTransfert(t)}))],
  bs:['Bons de sortie de stock',()=>L('smove',s=>!s._hl&&s.qty<0&&!['Livraison','Transfert sortant','Ajustement inventaire'].includes(s.type)).map(s=>({id:s.id,date:s.date,num:s.num,obj:`${dName(s.depot)} - ${s.type}`,val:N(-s.qty)+' packs',dl:()=>pdfSortie(s)}))],
- inv:['PV d\'inventaire',()=>invGroupes().map(g=>({id:g.id,date:g.date,num:g.num,obj:dName(g.depot),val:N(g.lignes.length)+' format(s)',dl:()=>pdfInventaire(g)}))],
+ inv:['PV d\'inventaire',()=>invGroupes().map(g=>({id:g.id,date:g.date,num:g.num,obj:dName(g.depot),val:N(g.lignes.length)+' format(s)',dep:g.depot,dl:()=>pdfInventaire(g)}))],
  ret:['Bons de retour client',()=>L('ret').map(r=>({id:r.id,date:r.date,num:r.num,obj:cName(r.client),val:N(r.qty)+' packs',dl:()=>pdfRetour(r)}))],
  carb:['Bons de carburant',()=>L('vfuel').map(f=>({id:f.id,date:f.date,num:(G('veh',f.veh)||{}).immat||'-',obj:`${String(f.litres).replace('.',',')} L - ${N(f.km)} km`,val:f.montant?F(f.montant):'-',dl:()=>pdfPlein(f)}))],
  ent:['Fiches d\'intervention véhicule',()=>L('vmaint').map(m=>({id:m.id,date:m.date,num:(G('veh',m.veh)||{}).immat||'-',obj:m.type+(m.garage?' - '+m.garage:''),val:m.cout?F(m.cout):'-',dl:()=>pdfEntretien(m)}))],
@@ -2375,14 +2375,16 @@ const DOC_TYPES={
  cpt:['États de compte clients',()=>L('client',c=>c.statut!=='prospect').map(c=>({id:c.id,date:today(),num:c.code||'-',obj:c.nom,val:F(Math.max(0,clientSolde(c.id).solde))+' dû',dl:()=>pdfStatement(c.id)}))]
 };
 const DOC_PERM={fac:'commandes',cmd:'commandes',bl:'logistique',chg:'logistique',rec:'facturation',caisse:'facturation',av:'facturation',br:'stocks',tr:'stocks',bs:'stocks',inv:'stocks',ret:'retours',carb:'logistique',ent:'logistique',veh:'logistique',cpt:'facturation'};
-const docOk=k=>{try{return k==='fac'?(can('commandes')||can('facturation')):can(DOC_PERM[k])}catch(e){return true}};
+const DOC_SIMPLE=['fac','bl','br','inv'];
+const docRows=k=>{const all=DOC_TYPES[k][1]();if(!ME||!['cp','rc'].includes(ME.role))return all;const u=depotUsine(),D=depotDC();return all.filter(r=>ME.role==='cp'?(u&&r.dep===u.id):(D&&(r.dep===D||r.dc)))};
+const docOk=k=>{try{if(ME&&['cp','rc'].includes(ME.role))return DOC_SIMPLE.includes(k);return k==='fac'?(can('commandes')||can('facturation')):can(DOC_PERM[k])}catch(e){return true}};
 let DOC_ROWS=[];
 const DOC_ESSENTIELS=['fac','cmd','bl','rec','br','tr','inv','cpt'];
 RENDER.documents=()=>{const types=DOC_ESSENTIELS.filter(docOk);const k=types.includes(ST.dk)?ST.dk:types[0];if(!k)return'<div class="empty">Aucun document accessible.</div>';
   const a=ST.da||'',b=ST.db||'',q=ST.dq||'';
-  DOC_ROWS=DOC_TYPES[k][1]().filter(r=>(!a||r.date>=a)&&(!b||r.date<=b)&&match(q,r.num,r.obj)).sort((x1,x2)=>x2.date.localeCompare(x1.date)||String(x2.num).localeCompare(String(x1.num)));
+  DOC_ROWS=docRows(k).filter(r=>(!a||r.date>=a)&&(!b||r.date<=b)&&match(q,r.num,r.obj)).sort((x1,x2)=>x2.date.localeCompare(x1.date)||String(x2.num).localeCompare(String(x1.num)));
   return`<section class="head"><div><h1>Documents administratifs</h1><p class="muted">Chaque opération enregistrée produit son document officiel, à télécharger en PDF, à imprimer et à faire signer.</p></div></section>
-  <div class="doctypes">${types.map(t=>`<button class="dtype ${t===k?'on':''}" data-act="docType" data-k="${t}">${x(DOC_TYPES[t][0])}<b>${N(DOC_TYPES[t][1]().length)}</b></button>`).join('')}</div>
+  <div class="doctypes">${types.map(t=>`<button class="dtype ${t===k?'on':''}" data-act="docType" data-k="${t}">${x(DOC_TYPES[t][0])}<b>${N(docRows(t).length)}</b></button>`).join('')}</div>
   <div class="filters">${searchBox('dq','Rechercher (n°, client, dépôt…)')}${dateF('da','Du')}${dateF('db','Au')}</div>
   <div class="card"><h3>${x(DOC_TYPES[k][0])} <small class="muted">${N(DOC_ROWS.length)} document(s)</small></h3>${DOC_ROWS.length?`<div class="scroll"><table class="tbl"><thead><tr><th>Date</th><th>N° / référence</th><th>Concerne</th><th class="num">Valeur</th><th></th></tr></thead><tbody>${DOC_ROWS.slice(0,300).map((r,i)=>`<tr><td>${dfr(r.date)}</td><td><b>${x(r.num)}</b></td><td>${x(r.obj)}</td><td class="num">${x(r.val)}</td><td class="num">${btn('PDF','docDl',{cls:'sm ghost',i:'dl',id:String(i)})}</td></tr>`).join('')}</tbody></table></div>`:'<div class="empty">Aucun document de ce type sur la période.</div>'}</div>`};
 ACT.docType=d=>{ST.dk=d.k;render()};
