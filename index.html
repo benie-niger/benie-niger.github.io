@@ -1157,8 +1157,8 @@ const PAGES=[
 ];
 const SALUT={admin:'Administrateur',dg:'DG',dc:'Directeur commercial',rc:'Responsable commercial',cz:'Chef de zone',rd:'Responsable dépôt',rl:'Responsable logistique',compta:'Comptable',ac:'Assistant comptable',caisse:'Caissier',gc:'Gestionnaire des consignes'};
 const salut=()=>ME?(ME.role==='compta'&&/^comptable$/i.test((ME.nom||'').trim())?'Youssouf':(SALUT[ME.role]||ME.nom.split(' ')[0])):'';
-const pageOk=p=>(p.id!=='consignes'||consOn())&&(ME.role!=='rc'||['espventes','suividc','documents','aide'].includes(p.id))&&(!p.p||(p.p==='__docs'&&ME.role==='cp'?DOC_ESSENTIELS.some(docOk):p.p==='__cp'?ME.role==='cp':p.p==='__rc'?ME.role==='rc':ME.role==='cp'?false:p.p==='__saisie'?saisieTiles().length>0:p.p==='__docs'?DOC_ESSENTIELS.some(docOk):can(p.p)));
-function homePage(){if(!ME)return'aide';const r=ME.role;if(r==='cp')return'usine';if(r==='rc')return'espventes';if(r==='dg'&&L('order',o=>o.statut==='en attente').length)return'validations';if(r==='com'||r==='cz')return'terrain';if(r==='dist')return'distributeur';if(r==='ch')return'chauffeur';const f=PAGES.find(p=>p.p&&can(p.p));return f?f.id:'aide'}
+const pageOk=p=>(p.id!=='consignes'||consOn())&&(ME.role!=='dg'||p.id==='tableau')&&(ME.role!=='rc'||['espventes','suividc','documents','aide'].includes(p.id))&&(!p.p||(p.p==='__docs'&&ME.role==='cp'?DOC_ESSENTIELS.some(docOk):p.p==='__cp'?ME.role==='cp':p.p==='__rc'?ME.role==='rc':ME.role==='cp'?false:p.p==='__saisie'?saisieTiles().length>0:p.p==='__docs'?DOC_ESSENTIELS.some(docOk):can(p.p)));
+function homePage(){if(!ME)return'aide';const r=ME.role;if(r==='cp')return'usine';if(r==='rc')return'espventes';if(r==='dg')return'tableau';if(r==='com'||r==='cz')return'terrain';if(r==='dist')return'distributeur';if(r==='ch')return'chauffeur';const f=PAGES.find(p=>p.p&&can(p.p));return f?f.id:'aide'}
 
 function toast(m,t='ok'){const el=document.createElement('div');el.className='toast '+t;el.textContent=m;$('#toasts').appendChild(el);setTimeout(()=>el.classList.add('out'),t==='err'?6500:3500);setTimeout(()=>el.remove(),t==='err'?7000:4000)}
 let BUSY=false;
@@ -2206,7 +2206,7 @@ ACT.rapXls=()=>{const t=today();const w=ST.rw||(new Date(t+'T12:00:00').getDay()
     {name:'Stocks',title:'Stocks',head:['Format','Produit','Livré Dépt com.','Reçu Dépt com.','Vendu usine','Vendu Dépt com.','Écart inventaire usine','Écart inventaire Dépt com.','Origine probable'],rows:D.stock.map(z=>[pName(z.id),z.prod,z.livDC,z.recDC,z.venU,z.venD,z.aU,z.aD,z.origine])}])};
 
 /* ----- Saisie des opérations (page unique) ----- */
-function saisieTiles(){if(!ME||ME.role==='cp')return[];const T=[
+function saisieTiles(){if(!ME||ME.role==='cp'||ME.role==='dg')return[];const T=[
  ['Ventes','Saisir une vente','Vente au comptant ou à crédit : client, dépôt, nombre de packs pris (bonus calculé)','coin','t1',()=>can('commandeCreer'),()=>ME.role==='rc'?ACT.espVente():venteModal()],
  ['Trésorerie','Encaissement','Paiement reçu d\'un client sur une facture (comptant ou crédit), avec reçu','wallet','t2',()=>can('encaisser'),()=>payModal()],
  ['Recouvrement','Encaissement sur facture','Paiement reçu d\'un client en retard ou sur crédit, avec reçu','wallet','t2',()=>can('recouvrement')&&can('encaisser'),()=>payModal()],
